@@ -114,7 +114,7 @@ final class InputController {
             try await pause(milliseconds: speed.clickDwellMs)
             postMouse(upType, at: targetCG, button: mouseButton, flags: flags, clickState: index)
             if index < count {
-                try await pause(milliseconds: 55)
+                try await pause(milliseconds: speed.multiClickIntervalMs)
             }
         }
     }
@@ -133,7 +133,7 @@ final class InputController {
         let startPixel = clampedPixel(x: fromX, y: fromY, geometry: geometry)
         let endPixel = clampedPixel(x: toX, y: toY, geometry: geometry)
         let speed = actionSpeedProvider()
-        let total = max(60, durationMs ?? max(160, speed.cursorMoveDurationMs * 2))
+        let total = max(60, durationMs ?? max(120, speed.dragDurationMs))
 
         try await movePointer(pixelX: startPixel.x, pixelY: startPixel.y, in: geometry)
         let startCG = geometry.cgPoint(pixel: startPixel)
@@ -175,6 +175,7 @@ final class InputController {
 
     func scroll(direction: String, amount: Int, pixelX: CGFloat?, pixelY: CGFloat?, in geometry: ScreenGeometry) async throws {
         try requireAccessibility()
+        let speed = actionSpeedProvider()
         // Wheel events are delivered to the window under the system pointer, so anchor the pointer first and keep
         // it there before every chunk. Without explicit coordinates, use the pointer's current location.
         let referencePoint: CGPoint
@@ -211,7 +212,10 @@ final class InputController {
             }
             dy -= chunkY
             dx -= chunkX
-            try await pause(milliseconds: 18)
+            // No trailing pause after the final chunk; the post-action settle wait covers it.
+            if index < chunks - 1 {
+                try await pause(milliseconds: speed.scrollChunkDelayMs)
+            }
         }
     }
 
@@ -223,7 +227,7 @@ final class InputController {
         var flags = modifierFlags(modifiers)
         flags.formUnion(resolved.extraFlags)
         postKey(resolved.keyCode, down: true, flags: flags)
-        try await pause(milliseconds: 14)
+        try await pause(milliseconds: actionSpeedProvider().keyDwellMs)
         postKey(resolved.keyCode, down: false, flags: flags)
     }
 
@@ -232,24 +236,24 @@ final class InputController {
         guard !text.isEmpty else { return }
         let speed = actionSpeedProvider()
         if text.count >= speed.pasteThresholdCharacters {
-            try await pasteText(text)
+            try await pasteText(text, speed: speed)
         } else {
-            try await typeTextDirectly(text)
+            try await typeTextDirectly(text, speed: speed)
         }
     }
 
-    private func pasteText(_ text: String) async throws {
+    private func pasteText(_ text: String, speed: ActionSpeed) async throws {
         let pasteboard = NSPasteboard.general
         let saved = Self.snapshotPasteboard(pasteboard)
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
         defer { Self.restorePasteboard(pasteboard, saved: saved) }
         try await pressKey("v", modifiers: ["cmd"])
-        // Give slow or busy apps time to read the pasteboard before the previous clipboard contents are restored.
-        try await pause(milliseconds: 320)
+        // Give the target app time to read the pasteboard before the previous clipboard contents are restored.
+        try await pause(milliseconds: speed.pasteboardRestoreMs)
     }
 
-    private func typeTextDirectly(_ text: String) async throws {
+    private func typeTextDirectly(_ text: String, speed: ActionSpeed) async throws {
         let characters = Array(text)
         var index = 0
         while index < characters.count {
@@ -271,7 +275,9 @@ final class InputController {
                 up.post(tap: .cghidEventTap)
             }
             index = end
-            try await pause(milliseconds: 12)
+            if index < characters.count {
+                try await pause(milliseconds: speed.directTypeChunkDelayMs)
+            }
         }
     }
 

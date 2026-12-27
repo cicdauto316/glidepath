@@ -14,15 +14,54 @@ public enum ImageSource: String, Codable, Sendable {
     case other
 }
 
+/// Caches the base64 / data-URL forms of one image across requests. Copies of an `ImageAttachment` share
+/// this box. A mutated copy replaces its reference with a fresh box, so unchanged copies keep their cache.
+private final class ImageEncodingCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var base64Value: String?
+    private var dataURLValue: String?
+
+    func base64(for data: Data) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if let base64Value { return base64Value }
+        let encoded = data.base64EncodedString()
+        base64Value = encoded
+        dataURLValue = nil
+        return encoded
+    }
+
+    func dataURL(for data: Data, mimeType: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if let dataURLValue { return dataURLValue }
+        let encoded: String
+        if let base64Value {
+            encoded = base64Value
+        } else {
+            encoded = data.base64EncodedString()
+            base64Value = encoded
+        }
+        let url = "data:\(mimeType);base64,\(encoded)"
+        dataURLValue = url
+        return url
+    }
+}
+
 /// An image kept in memory for the duration of a task. The core never writes these to disk.
 public struct ImageAttachment: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
-    public var mimeType: String
-    public var data: Data
+    public var mimeType: String {
+        didSet { encodingCache = ImageEncodingCache() }
+    }
+    public var data: Data {
+        didSet { encodingCache = ImageEncodingCache() }
+    }
     public var width: Int?
     public var height: Int?
     public var source: ImageSource
     public var label: String?
+    private var encodingCache = ImageEncodingCache()
 
     public init(
         id: UUID = UUID(),
@@ -42,8 +81,39 @@ public struct ImageAttachment: Codable, Equatable, Sendable, Identifiable {
         self.label = label
     }
 
-    public var base64: String { data.base64EncodedString() }
-    public var dataURL: String { "data:\(mimeType);base64,\(base64)" }
+    private enum CodingKeys: String, CodingKey {
+        case id, mimeType, data, width, height, source, label
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.mimeType = try container.decode(String.self, forKey: .mimeType)
+        self.data = try container.decode(Data.self, forKey: .data)
+        self.width = try container.decodeIfPresent(Int.self, forKey: .width)
+        self.height = try container.decodeIfPresent(Int.self, forKey: .height)
+        self.source = try container.decode(ImageSource.self, forKey: .source)
+        self.label = try container.decodeIfPresent(String.self, forKey: .label)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(mimeType, forKey: .mimeType)
+        try container.encode(data, forKey: .data)
+        try container.encodeIfPresent(width, forKey: .width)
+        try container.encodeIfPresent(height, forKey: .height)
+        try container.encode(source, forKey: .source)
+        try container.encodeIfPresent(label, forKey: .label)
+    }
+
+    public static func == (lhs: ImageAttachment, rhs: ImageAttachment) -> Bool {
+        lhs.id == rhs.id && lhs.mimeType == rhs.mimeType && lhs.data == rhs.data
+            && lhs.width == rhs.width && lhs.height == rhs.height && lhs.source == rhs.source && lhs.label == rhs.label
+    }
+
+    public var base64: String { encodingCache.base64(for: data) }
+    public var dataURL: String { encodingCache.dataURL(for: data, mimeType: mimeType) }
 
     public var approximatePixelSizeText: String? {
         guard let width, let height else { return nil }
@@ -210,6 +280,26 @@ public struct ChatMessage: Codable, Equatable, Sendable, Identifiable {
         content.compactMap(\.imageValue)
     }
 
+    /// Collects the text and image parts in a single pass. Provider encoders run for every message on every
+    /// step, so this avoids recomputing `text` and `images` several times per message.
+    var textAndImages: (text: String, images: [ImageAttachment]) {
+        var texts: [String] = []
+        var images: [ImageAttachment] = []
+        for part in content {
+            switch part {
+            case .text(let value): texts.append(value)
+            case .image(let image): images.append(image)
+            }
+        }
+        let text: String
+        switch texts.count {
+        case 0: text = ""
+        case 1: text = texts[0]
+        default: text = texts.joined(separator: "\n")
+        }
+        return (text, images)
+    }
+
     public var hasImages: Bool { !images.isEmpty }
 
     public var isEmptyForProvider: Bool {
@@ -272,6 +362,12 @@ public struct StreamAccumulator: Sendable {
         var id: String = ""
         var name: String = ""
         var arguments: String = ""
+
+        mutating func apply(_ delta: ToolCallDelta) {
+            if let value = delta.id, !value.isEmpty, id.isEmpty { id = value }
+            if let value = delta.name, !value.isEmpty, name.isEmpty { name = value }
+            if !delta.argumentsDelta.isEmpty { arguments += delta.argumentsDelta }
+        }
     }
 
     public private(set) var text: String = ""
@@ -286,15 +382,8 @@ public struct StreamAccumulator: Sendable {
         case .textDelta(let delta):
             text += delta
         case .toolCallDelta(let delta):
-            var partial = partialCalls[delta.index] ?? PartialCall()
-            if let id = delta.id, !id.isEmpty, partial.id.isEmpty {
-                partial.id = id
-            }
-            if let name = delta.name, !name.isEmpty, partial.name.isEmpty {
-                partial.name = name
-            }
-            partial.arguments += delta.argumentsDelta
-            partialCalls[delta.index] = partial
+            // In-place dictionary mutation: avoids copying the partial call in and out for every fragment.
+            partialCalls[delta.index, default: PartialCall()].apply(delta)
         case .usage(let usage):
             self.usage = (self.usage ?? TokenUsage()) + usage
         case .finished(let finishReason):
@@ -311,7 +400,7 @@ public struct StreamAccumulator: Sendable {
         }
     }
 
-    public var hasToolCalls: Bool { !toolCalls.isEmpty }
+    public var hasToolCalls: Bool { partialCalls.values.contains { !$0.name.isEmpty } }
 
     public var assistantMessage: ChatMessage {
         ChatMessage.assistant(text: text, toolCalls: toolCalls)

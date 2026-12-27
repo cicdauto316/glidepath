@@ -77,18 +77,37 @@ final class ScreenCaptureService {
         return CGMainDisplayID()
     }
 
-    /// Grabs the latest raw frame of the active display.
-    func captureFrame() async throws -> CapturedFrame {
+    private struct ShareableContentCache {
+        let content: SCShareableContent
+        let fetchedAt: CFAbsoluteTime
+    }
+
+    /// The windows/displays list is only reused across the frames of one settle-check burst (tens of
+    /// milliseconds apart); it expires well before the next model step so window changes are always seen.
+    private static let shareableContentTTL: CFAbsoluteTime = 0.3
+    private var shareableCache: ShareableContentCache?
+
+    private func shareableContent() async throws -> SCShareableContent {
+        let now = CFAbsoluteTimeGetCurrent()
+        if let cache = shareableCache, now - cache.fetchedAt < Self.shareableContentTTL {
+            return cache.content
+        }
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            shareableCache = ShareableContentCache(content: content, fetchedAt: CFAbsoluteTimeGetCurrent())
+            return content
+        } catch {
+            throw ScreenCaptureError.encodingFailed(error.localizedDescription)
+        }
+    }
+
+    /// Grabs the latest raw frame of the active display. `computeSignature` is only needed by settle detection.
+    func captureFrame(computeSignature: Bool = false) async throws -> CapturedFrame {
         guard CGPreflightScreenCaptureAccess() else {
             throw ScreenCaptureError.permissionDenied
         }
 
-        let content: SCShareableContent
-        do {
-            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        } catch {
-            throw ScreenCaptureError.encodingFailed(error.localizedDescription)
-        }
+        let content = try await shareableContent()
         guard !content.displays.isEmpty else { throw ScreenCaptureError.noDisplay }
 
         let preferredID = Self.activeDisplayID()
@@ -121,7 +140,12 @@ final class ScreenCaptureService {
             pixelHeight: cgImage.height,
             cgBounds: bounds
         )
-        let signature = await Task.detached(priority: .userInitiated) { Self.frameSignature(cgImage) }.value
+        let signature: UInt64?
+        if computeSignature {
+            signature = await Task.detached(priority: .userInitiated) { Self.frameSignature(cgImage) }.value
+        } else {
+            signature = nil
+        }
         return CapturedFrame(image: cgImage, geometry: geometry, signature: signature)
     }
 
@@ -155,21 +179,19 @@ final class ScreenCaptureService {
     /// change it. Returns nil when the frame has no readable backing data.
     nonisolated static func frameSignature(_ image: CGImage) -> UInt64? {
         guard let cfData = image.dataProvider?.data else { return nil }
-        let data = cfData as Data
+        // Read the provider's backing bytes directly instead of bridging the whole frame into `Data`.
+        let length = CFDataGetLength(cfData)
+        guard length > 0, let base = CFDataGetBytePtr(cfData) else { return nil }
         let height = max(1, image.height)
         let rowBytes = max(1, image.bytesPerRow)
         let topRows = min(height / 2, max(1, Int(Double(height) * 0.035)))
-        let start = min(data.count, topRows * rowBytes)
+        let start = min(length, topRows * rowBytes)
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
-            guard let base = raw.baseAddress else { return }
-            let length = raw.count
-            var offset = start
-            while offset < length {
-                hash ^= UInt64(base.load(fromByteOffset: offset, as: UInt8.self))
-                hash = hash &* 0x0000_0100_0000_01b3
-                offset += 8
-            }
+        var offset = start
+        while offset < length {
+            hash ^= UInt64(base[offset])
+            hash = hash &* 0x0000_0100_0000_01b3
+            offset += 8
         }
         return hash
     }

@@ -121,7 +121,7 @@ public struct ProviderSupport {
             request.setValue(value, forHTTPHeaderField: key)
         }
         do {
-            request.httpBody = try JSONEncoder.glidepath.encode(body)
+            request.httpBody = try body.encodedJSONData()
         } catch {
             throw ProviderError.encodingFailed(error.localizedDescription)
         }
@@ -137,12 +137,16 @@ public struct ProviderSupport {
 
     public static func sseError(from event: SSEEvent) -> String? {
         guard let value = try? JSONValue.parse(event.data) else { return nil }
-        if let error = value["error"] {
-            if let message = error["message"]?.stringValue { return message }
-            if let message = error.stringValue { return message }
-            return error.jsonString()
-        }
-        return nil
+        return sseErrorMessage(in: value)
+    }
+
+    /// Extracts an error message from an already-parsed SSE payload, so stream adapters decode each event
+    /// only once instead of parsing it again for error detection.
+    public static func sseErrorMessage(in value: JSONValue) -> String? {
+        guard let error = value["error"] else { return nil }
+        if let message = error["message"]?.stringValue { return message }
+        if let message = error.stringValue { return message }
+        return error.jsonString()
     }
 }
 

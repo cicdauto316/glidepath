@@ -31,19 +31,29 @@ struct LatencySnapshot: Equatable, Sendable {
     }
 }
 
-/// Collects latency numbers per run on the main actor.
+/// Collects latency numbers per run on the main actor. Uses the monotonic system uptime clock instead of
+/// wall-clock `Date`, so measured durations are immune to clock adjustments and cheaper to sample.
 @MainActor
 final class LatencyTracker {
     private(set) var snapshot = LatencySnapshot()
-    private var runStart: Date?
-    private var stepStart: Date?
-    private var toolStart: Date?
+    private var runStart: UInt64?
+    private var stepStart: UInt64?
+    private var toolStart: UInt64?
     private var sawFirstToken = false
     private var lastStepFirstTokenRecorded = false
 
+    private static func now() -> UInt64 {
+        DispatchTime.now().uptimeNanoseconds
+    }
+
+    private static func milliseconds(from start: UInt64, to end: UInt64) -> Int {
+        guard end >= start else { return 0 }
+        return Int((end - start) / 1_000_000)
+    }
+
     func beginRun(providerName: String, model: String) {
         snapshot = LatencySnapshot(providerName: providerName, model: model)
-        runStart = Date()
+        runStart = Self.now()
         stepStart = nil
         toolStart = nil
         sawFirstToken = false
@@ -51,7 +61,7 @@ final class LatencyTracker {
     }
 
     func beginStep(step: Int, providerName: String, model: String) {
-        let now = Date()
+        let now = Self.now()
         stepStart = now
         toolStart = nil
         lastStepFirstTokenRecorded = false
@@ -62,60 +72,66 @@ final class LatencyTracker {
         refreshTotal(now: now)
     }
 
-    func noteTextDelta() {
-        let now = Date()
+    /// Records the first streamed token of a step once. Later deltas in the same step only refresh the total,
+    /// so callers can invoke this for every delta before coalescing UI updates. Returns true when this delta
+    /// was the step's first token (the caller should publish the HUD immediately).
+    @discardableResult
+    func noteTextDelta() -> Bool {
+        let now = Self.now()
+        var recordedFirstToken = false
         if let stepStart, !lastStepFirstTokenRecorded {
-            let ms = Int(now.timeIntervalSince(stepStart) * 1000)
-            snapshot.lastFirstTokenMs = ms
+            snapshot.lastFirstTokenMs = Self.milliseconds(from: stepStart, to: now)
             lastStepFirstTokenRecorded = true
+            recordedFirstToken = true
             if !sawFirstToken {
                 sawFirstToken = true
                 if let runStart {
-                    snapshot.firstTokenMs = Int(now.timeIntervalSince(runStart) * 1000)
+                    snapshot.firstTokenMs = Self.milliseconds(from: runStart, to: now)
                 }
             }
         }
         refreshTotal(now: now)
+        return recordedFirstToken
     }
 
     func endStep() {
-        let now = Date()
-        if let stepStart, lastStepFirstTokenRecorded || true {
-            snapshot.lastStepMs = Int(now.timeIntervalSince(stepStart) * 1000)
+        let now = Self.now()
+        if let stepStart {
+            snapshot.lastStepMs = Self.milliseconds(from: stepStart, to: now)
         }
         stepStart = nil
         refreshTotal(now: now)
     }
 
     func beginTool() {
-        toolStart = Date()
+        toolStart = Self.now()
     }
 
     func endTool() {
-        let now = Date()
+        let now = Self.now()
         if let start = toolStart {
-            snapshot.lastToolMs = Int(now.timeIntervalSince(start) * 1000)
+            snapshot.lastToolMs = Self.milliseconds(from: start, to: now)
         }
         toolStart = nil
         refreshTotal(now: now)
     }
 
     func finish() {
-        let now = Date()
+        let now = Self.now()
         if let start = toolStart {
-            snapshot.lastToolMs = Int(now.timeIntervalSince(start) * 1000)
+            snapshot.lastToolMs = Self.milliseconds(from: start, to: now)
             toolStart = nil
         }
         if let start = stepStart {
-            snapshot.lastStepMs = Int(now.timeIntervalSince(start) * 1000)
+            snapshot.lastStepMs = Self.milliseconds(from: start, to: now)
             stepStart = nil
         }
         refreshTotal(now: now)
     }
 
-    private func refreshTotal(now: Date) {
+    private func refreshTotal(now: UInt64) {
         if let runStart {
-            snapshot.totalMs = Int(now.timeIntervalSince(runStart) * 1000)
+            snapshot.totalMs = Self.milliseconds(from: runStart, to: now)
         }
     }
 }

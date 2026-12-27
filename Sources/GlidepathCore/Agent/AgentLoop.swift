@@ -141,7 +141,7 @@ public final class AgentLoop: @unchecked Sendable {
                 let stream = try await registry.streamChat(request, config: resolved.provider, apiKey: resolved.apiKey)
                 for try await event in stream {
                     try Task.checkCancellation()
-                    accumulatorBox.value.apply(event)
+                    accumulatorBox.apply(event)
                     if case .textDelta(let delta) = event, !delta.isEmpty {
                         await onEvent(.assistantTextDelta(delta))
                     }
@@ -512,5 +512,13 @@ private final class StreamAccumulatorBox: @unchecked Sendable {
             storage = newValue
             lock.unlock()
         }
+    }
+
+    /// Mutates the accumulator in place under the lock. Reading `value` into a temporary and writing it back
+    /// would copy the accumulated String buffer on every streamed delta, making long replies quadratic.
+    func apply(_ event: ModelStreamEvent) {
+        lock.lock()
+        storage.apply(event)
+        lock.unlock()
     }
 }

@@ -22,17 +22,15 @@ public final class OpenAICompatibleProvider: ModelProvider, @unchecked Sendable 
                 do {
                     for try await event in sse {
                         if Task.isCancelled { break }
-                        if event.data.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
+                        let payload = event.data
+                        if payload == "[DONE]" || payload.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
                             continuation.finish()
                             return
                         }
-                        if let error = ProviderSupport.sseError(from: event) {
+                        // Decode each event once and reuse the value for error detection and chunk parsing.
+                        guard let value = try? JSONValue.parse(payload) else { continue }
+                        if let error = ProviderSupport.sseErrorMessage(in: value) {
                             throw ProviderError.provider(message: error)
-                        }
-                        guard let value = try? JSONValue.parse(event.data) else { continue }
-                        if let error = value["error"], !error.isNull {
-                            let message = error["message"]?.stringValue ?? error.stringValue ?? error.jsonString()
-                            throw ProviderError.provider(message: message)
                         }
                         for streamEvent in Self.parseChunk(value) {
                             continuation.yield(streamEvent)
@@ -168,16 +166,16 @@ public final class OpenAICompatibleProvider: ModelProvider, @unchecked Sendable 
                 if text.isEmpty { continue }
                 result.append(["role": "system", "content": .string(text)])
             case .user:
-                if message.isEmptyForProvider { continue }
-                if message.images.isEmpty {
-                    result.append(["role": "user", "content": .string(message.text)])
+                let (text, images) = message.textAndImages
+                if images.isEmpty && message.toolCalls.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                if images.isEmpty {
+                    result.append(["role": "user", "content": .string(text)])
                 } else {
                     var parts: [JSONValue] = []
-                    let text = message.text
                     if !text.isEmpty {
                         parts.append(["type": "text", "text": .string(text)])
                     }
-                    for image in message.images {
+                    for image in images {
                         parts.append([
                             "type": "image_url",
                             "image_url": ["url": .string(image.dataURL)],
@@ -186,12 +184,13 @@ public final class OpenAICompatibleProvider: ModelProvider, @unchecked Sendable 
                     result.append(["role": "user", "content": .array(parts)])
                 }
             case .assistant:
+                let text = message.text
                 var entry: [String: JSONValue] = ["role": "assistant"]
                 if message.toolCalls.isEmpty {
-                    guard !message.text.isEmpty else { continue }
-                    entry["content"] = .string(message.text)
+                    guard !text.isEmpty else { continue }
+                    entry["content"] = .string(text)
                 } else {
-                    entry["content"] = message.text.isEmpty ? .null : .string(message.text)
+                    entry["content"] = text.isEmpty ? .null : .string(text)
                     entry["tool_calls"] = .array(message.toolCalls.map { call in
                         [
                             "id": .string(call.id),

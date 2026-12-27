@@ -203,6 +203,9 @@ final class AppModel: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var runTask: Task<Void, Never>?
+    private var streamFlushTask: Task<Void, Never>?
+    private var streamBuffer = ""
+    private var pendingLatencyFlush = false
     private var confirmationContinuation: CheckedContinuation<ConfirmationDecision, Never>?
     private var toolItemIDs: [String: UUID] = [:]
     private var saveTask: Task<Void, Never>?
@@ -1217,6 +1220,7 @@ final class AppModel: ObservableObject {
         overlay.clearAll()
         overlay.hideCursor()
         dismissStatus()
+        resetPendingStream()
         currentInstruction = text
         streamedText = ""
         finalText = ""
@@ -1227,7 +1231,7 @@ final class AppModel: ObservableObject {
         isRunning = true
         toolCore.setInstruction(text)
         latency.beginRun(providerName: activeProvider?.name ?? "", model: activeModel)
-        latencySnapshot = latency.snapshot
+        publishLatency()
         if settings.showLatencyHUD { isBarVisible = true }
         physicalMonitor.start()
         refreshPermissions()
@@ -1299,23 +1303,28 @@ final class AppModel: ObservableObject {
             confirmationController.dismiss()
             continuation.resume(returning: .stop)
         }
+        // Publish any text buffered by the throttle before the final state transition.
+        flushPendingStream()
         latency.finish()
-        latencySnapshot = latency.snapshot
+        publishLatency()
         switch result.status {
         case .completed:
             if finalText.isEmpty { finalText = result.finalText }
             if streamedText == finalText { streamedText = "" }
             statusLine = "Done in \(result.steps) step\(result.steps == 1 ? "" : "s")"
         case .cancelled:
+            resetPendingStream()
             streamedText = ""
             statusLine = "Stopped"
         case .failed(let message):
+            resetPendingStream()
             streamedText = ""
             statusLine = "Needs attention"
             if statusMessage == nil {
                 setStatus(message, error: true)
             }
         case .maxStepsReached:
+            resetPendingStream()
             streamedText = ""
             statusLine = "Step limit reached"
         }
@@ -1330,24 +1339,81 @@ final class AppModel: ObservableObject {
         ensureHandsFreeListening()
     }
 
+    /// Streamed deltas arrive several times per token burst; applying each one straight to `@Published`
+    /// state re-renders the SwiftUI bar and reflows the text view repeatedly. Append to a small buffer and
+    /// publish at most every 50 ms, while always publishing the first token immediately and flushing at step
+    /// boundaries, completion, cancellation and failure.
+    private static let streamFlushIntervalNs: UInt64 = 50_000_000
+
+    private func publishLatency() {
+        latencySnapshot = latency.snapshot
+    }
+
+    private func resetPendingStream() {
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        streamBuffer = ""
+        pendingLatencyFlush = false
+    }
+
+    /// Cancels any scheduled flush and applies the buffer right away (first token, step end, end of run).
+    private func publishStreamNow() {
+        streamFlushTask?.cancel()
+        streamFlushTask = nil
+        if !streamBuffer.isEmpty {
+            streamedText += streamBuffer
+            streamBuffer = ""
+        }
+        pendingLatencyFlush = false
+        latencySnapshot = latency.snapshot
+    }
+
+    private func flushPendingStream() {
+        if !streamBuffer.isEmpty {
+            streamedText += streamBuffer
+            streamBuffer = ""
+        }
+        if pendingLatencyFlush {
+            pendingLatencyFlush = false
+            latencySnapshot = latency.snapshot
+        }
+    }
+
+    private func scheduleStreamFlush() {
+        guard streamFlushTask == nil else { return }
+        streamFlushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.streamFlushIntervalNs)
+            guard !Task.isCancelled, let self else { return }
+            self.streamFlushTask = nil
+            self.flushPendingStream()
+        }
+    }
+
     private func handle(_ event: AgentEvent) {
         switch event {
         case .runStarted:
             statusLine = "Starting…"
 
         case .stepStarted(let step, let providerName, let model):
+            resetPendingStream()
             statusLine = "Step \(step) · \(providerName) · \(model)"
             latency.beginStep(step: step, providerName: providerName, model: model)
-            latencySnapshot = latency.snapshot
+            publishLatency()
 
         case .assistantTextDelta(let delta):
-            streamedText += delta
-            latency.noteTextDelta()
-            latencySnapshot = latency.snapshot
+            let firstToken = latency.noteTextDelta()
+            streamBuffer += delta
+            if firstToken || streamedText.isEmpty {
+                publishStreamNow()
+            } else {
+                pendingLatencyFlush = true
+                scheduleStreamFlush()
+            }
 
         case .assistantMessage(let text, let toolCalls):
+            resetPendingStream()
             latency.endStep()
-            latencySnapshot = latency.snapshot
+            publishLatency()
             if toolCalls.isEmpty {
                 streamedText = text
             } else {
@@ -1373,7 +1439,7 @@ final class AppModel: ObservableObject {
 
         case .toolExecutionFinished(let call, let result):
             latency.endTool()
-            latencySnapshot = latency.snapshot
+            publishLatency()
             let detail = ToolCallSummary.shortResult(result)
             if let id = toolItemIDs.removeValue(forKey: call.id),
                let index = activityLog.firstIndex(where: { $0.id == id }) {
@@ -1423,22 +1489,25 @@ final class AppModel: ObservableObject {
             break
 
         case .completed(let text):
+            resetPendingStream()
             finalText = text
             streamedText = ""
             latency.finish()
-            latencySnapshot = latency.snapshot
+            publishLatency()
             statusLine = "Done"
 
         case .cancelled:
+            resetPendingStream()
             streamedText = ""
             latency.finish()
-            latencySnapshot = latency.snapshot
+            publishLatency()
             statusLine = "Stopped"
 
         case .failed(let message):
+            resetPendingStream()
             streamedText = ""
             latency.finish()
-            latencySnapshot = latency.snapshot
+            publishLatency()
             statusLine = "Needs attention"
             setStatus(message, error: true)
         }
@@ -1453,6 +1522,7 @@ final class AppModel: ObservableObject {
 
     func clearConversation() {
         guard !isRunning else { return }
+        resetPendingStream()
         finalText = ""
         streamedText = ""
         activityLog = []

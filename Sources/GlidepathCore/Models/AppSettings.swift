@@ -56,6 +56,69 @@ public enum ActionSpeed: String, Codable, CaseIterable, Sendable {
         case .fast: return 8
         }
     }
+
+    /// Time between consecutive settle-check frames after a screen-changing action.
+    public var settleQuietMs: Int {
+        switch self {
+        case .deliberate: return 150
+        case .balanced: return 90
+        case .fast: return 40
+        }
+    }
+
+    /// Pause between repeated clicks of a double- or triple-click.
+    public var multiClickIntervalMs: Int {
+        switch self {
+        case .deliberate: return 110
+        case .balanced: return 70
+        case .fast: return 40
+        }
+    }
+
+    /// Key-down to key-up dwell in milliseconds.
+    public var keyDwellMs: Int {
+        switch self {
+        case .deliberate: return 24
+        case .balanced: return 14
+        case .fast: return 8
+        }
+    }
+
+    /// Wait after ⌘V before restoring the previous clipboard contents.
+    public var pasteboardRestoreMs: Int {
+        switch self {
+        case .deliberate: return 320
+        case .balanced: return 220
+        case .fast: return 140
+        }
+    }
+
+    /// Pause between scroll-wheel chunks (there is no trailing pause after the last chunk).
+    public var scrollChunkDelayMs: Int {
+        switch self {
+        case .deliberate: return 22
+        case .balanced: return 14
+        case .fast: return 8
+        }
+    }
+
+    /// Pause after each chunk of directly synthesized Unicode text.
+    public var directTypeChunkDelayMs: Int {
+        switch self {
+        case .deliberate: return 16
+        case .balanced: return 10
+        case .fast: return 6
+        }
+    }
+
+    /// Press-to-release duration for drags when the tool does not pass `duration_ms`.
+    public var dragDurationMs: Int {
+        switch self {
+        case .deliberate: return 420
+        case .balanced: return 260
+        case .fast: return 150
+        }
+    }
 }
 
 public struct HotkeyConfig: Codable, Equatable, Sendable {

@@ -89,13 +89,13 @@ final class MacToolCore {
 
     /// Grabs a raw frame, retrying when the frontmost application changes while the frame is being captured
     /// (fast Cmd-Tab / Dock switches) so the screenshot and the target snapshot always describe the same app.
-    private func captureFrameWithStableFrontmost() async throws -> (frame: CapturedFrame, frontmost: FrontmostWindowInfo?) {
+    private func captureFrameWithStableFrontmost(computeSignature: Bool = false) async throws -> (frame: CapturedFrame, frontmost: FrontmostWindowInfo?) {
         var lastFrame: CapturedFrame?
         var lastFrontmost: FrontmostWindowInfo?
         for attempt in 0..<3 {
             try Task.checkCancellation()
             let pidBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
-            let frame = try await capture.captureFrame()
+            let frame = try await capture.captureFrame(computeSignature: computeSignature)
             let frontmost = TargetEnvironment.currentFrontmost()
             lastFrame = frame
             lastFrontmost = frontmost
@@ -120,17 +120,18 @@ final class MacToolCore {
     /// finishing animations are therefore included in the screenshot the model sees next, instead of being one
     /// step behind. Bounded so videos or spinners can never hang the loop.
     private func captureSettledEncoded() async throws -> (result: ScreenCaptureResult, frontmost: FrontmostWindowInfo?) {
-        let settleMs = settingsProvider().actionSpeed.postActionSettleMs
-        let quietMs = max(55, min(150, settleMs))
-        var current = try await captureFrameWithStableFrontmost()
-        for _ in 1..<3 {
+        let quietMs = settingsProvider().actionSpeed.settleQuietMs
+        var current = try await captureFrameWithStableFrontmost(computeSignature: true)
+        for attempt in 1..<3 {
             guard let previousSignature = current.frame.signature else { break }
             try Task.checkCancellation()
-            try await Task.sleep(nanoseconds: UInt64(quietMs) * 1_000_000)
+            try await Task.sleep(nanoseconds: UInt64(max(0, quietMs)) * 1_000_000)
             try Task.checkCancellation()
-            let next = try await captureFrameWithStableFrontmost()
+            // If two frames already differ, the third frame is used no matter what its signature is, so skip hashing it.
+            let needsSignature = attempt < 2
+            let next = try await captureFrameWithStableFrontmost(computeSignature: needsSignature)
             current = next
-            if let nextSignature = next.frame.signature, nextSignature == previousSignature {
+            if needsSignature, let nextSignature = next.frame.signature, nextSignature == previousSignature {
                 break
             }
         }

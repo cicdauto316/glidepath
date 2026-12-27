@@ -142,7 +142,12 @@ public protocol HTTPClient: Sendable {
 public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     public let session: URLSession
 
+    private let sseRouter: SSESessionRouter
+    private let sseSessionLock = NSLock()
+    private var sseSession: URLSession?
+
     public init(session: URLSession? = nil) {
+        self.sseRouter = SSESessionRouter()
         if let session {
             self.session = session
         } else {
@@ -150,9 +155,17 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
             configuration.timeoutIntervalForRequest = 300
             configuration.timeoutIntervalForResource = 3600
             configuration.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-            configuration.httpMaximumConnectionsPerHost = 6
+            configuration.httpMaximumConnectionsPerHost = 8
             self.session = URLSession(configuration: configuration)
         }
+    }
+
+    deinit {
+        sseSessionLock.lock()
+        let active = sseSession
+        sseSession = nil
+        sseSessionLock.unlock()
+        active?.invalidateAndCancel()
     }
 
     public func send(_ request: URLRequest) async throws -> HTTPResponse {
@@ -173,12 +186,27 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         }
     }
 
+    /// One long-lived delegate-backed session shared by every SSE stream. Reusing it keeps the connection pool
+    /// (HTTP/1.1 keep-alive, HTTP/2 multiplexing) warm across agent steps, instead of paying a fresh TCP + TLS
+    /// handshake for every model request.
+    private func streamingSession() -> URLSession {
+        sseSessionLock.lock()
+        defer { sseSessionLock.unlock() }
+        if let sseSession { return sseSession }
+        let configuration = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        configuration.timeoutIntervalForRequest = max(configuration.timeoutIntervalForRequest, 300)
+        configuration.timeoutIntervalForResource = max(configuration.timeoutIntervalForResource, 3600)
+        let created = URLSession(configuration: configuration, delegate: sseRouter, delegateQueue: nil)
+        sseSession = created
+        return created
+    }
+
     /// Opens a streaming SSE request and waits for the response headers before returning. Non-2xx responses
     /// are thrown as `HTTPError.status` so callers can retry them.
     public func openSSE(_ request: URLRequest) async throws -> AsyncThrowingStream<SSEEvent, Error> {
-        let handle = SSEStreamHandle(request: request, baseConfiguration: session.configuration)
+        let handle = SSEStreamHandle(request: request, router: sseRouter)
         do {
-            try await handle.startAndWaitForHeaders()
+            try await handle.startAndWaitForHeaders(on: streamingSession())
         } catch {
             if Task.isCancelled { throw CancellationError() }
             throw error
@@ -187,67 +215,103 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     }
 }
 
-/// Delegate-backed SSE request. Works with both Apple Foundation and swift-corelibs-foundation (Linux), which
-/// does not provide `URLSession.AsyncBytes`.
-private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+/// Routes the shared streaming session's delegate callbacks to the handler owning each data task.
+private final class SSESessionRouter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handles: [Int: SSEStreamHandle] = [:]
+
+    func register(_ handle: SSEStreamHandle, for task: URLSessionTask) {
+        lock.lock()
+        handles[task.taskIdentifier] = handle
+        lock.unlock()
+    }
+
+    func unregister(_ taskIdentifier: Int) {
+        lock.lock()
+        handles.removeValue(forKey: taskIdentifier)
+        lock.unlock()
+    }
+
+    private func handle(for task: URLSessionTask) -> SSEStreamHandle? {
+        lock.lock()
+        defer { lock.unlock() }
+        return handles[task.taskIdentifier]
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let handle = handle(for: dataTask) else {
+            completionHandler(.cancel)
+            return
+        }
+        handle.didReceive(response: response, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        handle(for: dataTask)?.didReceive(data: data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let handle = handle(for: task)
+        handle?.didComplete(error: error)
+        unregister(task.taskIdentifier)
+    }
+}
+
+/// One SSE request running on the shared streaming session. Works with both Apple Foundation and
+/// swift-corelibs-foundation (Linux), which does not provide `URLSession.AsyncBytes`.
+private final class SSEStreamHandle: @unchecked Sendable {
     let events: AsyncThrowingStream<SSEEvent, Error>
     private let request: URLRequest
-    private let configuration: URLSessionConfiguration
+    private let router: SSESessionRouter
+    private let continuation: AsyncThrowingStream<SSEEvent, Error>.Continuation
 
     private let lock = NSLock()
-    private var continuation: AsyncThrowingStream<SSEEvent, Error>.Continuation
     private var headersContinuation: CheckedContinuation<Void, Error>?
-    private var session: URLSession?
     private var task: URLSessionDataTask?
+    private var taskIdentifier: Int = 0
     private var parser = SSEParser()
     private var lineBuffer = Data()
     private var statusCode = 0
     private var errorBody = Data()
-    private var receivedHeaders = false
     private var completed = false
     private var cancelled = false
 
-    init(request: URLRequest, baseConfiguration: URLSessionConfiguration) {
+    init(request: URLRequest, router: SSESessionRouter) {
         self.request = request
-        let configuration = (baseConfiguration.copy() as? URLSessionConfiguration) ?? .ephemeral
-        configuration.timeoutIntervalForRequest = max(configuration.timeoutIntervalForRequest, 300)
-        configuration.timeoutIntervalForResource = max(configuration.timeoutIntervalForResource, 3600)
-        self.configuration = configuration
+        self.router = router
         var continuationRef: AsyncThrowingStream<SSEEvent, Error>.Continuation!
         self.events = AsyncThrowingStream { continuation in
             continuationRef = continuation
         }
         self.continuation = continuationRef
-        super.init()
         continuationRef.onTermination = { @Sendable [weak self] _ in
             self?.cancel()
         }
     }
 
-    func startAndWaitForHeaders() async throws {
-        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+    func startAndWaitForHeaders(on session: URLSession) async throws {
         let task = session.dataTask(with: request)
-        let cancelledBeforeStart: Bool = lock.withLock {
-            if cancelled { return true }
-            self.session = session
-            self.task = task
-            return false
-        }
-        if cancelledBeforeStart {
-            task.cancel()
-            session.invalidateAndCancel()
-            throw HTTPError.cancelled
-        }
-        task.resume()
+        let identifier = task.taskIdentifier
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let alreadyFinished: Bool = lock.withLock {
-                if completed || cancelled { return true }
+            let cancelledBeforeStart: Bool = lock.withLock {
+                if cancelled || completed { return true }
+                self.task = task
+                self.taskIdentifier = identifier
                 headersContinuation = continuation
                 return false
             }
-            if alreadyFinished {
+            if cancelledBeforeStart {
+                task.cancel()
                 continuation.resume(throwing: HTTPError.cancelled)
+                return
             }
+            router.register(self, for: task)
+            task.resume()
         }
     }
 
@@ -258,30 +322,18 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
             return
         }
         cancelled = true
+        completed = true
         let task = self.task
-        let session = self.session
+        let identifier = self.taskIdentifier
         let headers = headersContinuation
         headersContinuation = nil
-        let continuation = self.continuation
         lock.unlock()
+        if identifier != 0 {
+            router.unregister(identifier)
+        }
         task?.cancel()
-        session?.invalidateAndCancel()
         headers?.resume(throwing: HTTPError.cancelled)
         continuation.finish()
-        finishLockedCleanup()
-    }
-
-    private func finishLockedCleanup() {
-        lock.lock()
-        completed = true
-        let session = self.session
-        let headers = headersContinuation
-        headersContinuation = nil
-        lock.unlock()
-        session?.finishTasksAndInvalidate()
-        if let headers {
-            headers.resume(throwing: HTTPError.cancelled)
-        }
     }
 
     private func resumeHeaders(with result: Result<Void, Error>) {
@@ -296,19 +348,21 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
         }
     }
 
-    private func feedLine(_ lineData: Data) {
-        let line = String(decoding: lineData, as: UTF8.self)
-        let parsed = parser.feed(line: line)
+    private func yield(_ parsed: [SSEEvent]) {
         guard !parsed.isEmpty else { return }
         lock.lock()
-        let continuation = self.continuation
         let isCancelled = cancelled
         lock.unlock()
         guard !isCancelled else { return }
         for event in parsed { continuation.yield(event) }
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+    private func feedLine(_ lineData: Data) {
+        let line = String(decoding: lineData, as: UTF8.self)
+        yield(parser.feed(line: line))
+    }
+
+    func didReceive(response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse else {
             resumeHeaders(with: .failure(HTTPError.invalidResponse))
             completionHandler(.cancel)
@@ -316,7 +370,6 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
         }
         lock.lock()
         statusCode = http.statusCode
-        receivedHeaders = true
         let success = (200..<300).contains(http.statusCode)
         lock.unlock()
         if success {
@@ -325,25 +378,29 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
         completionHandler(.allow)
     }
 
-    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    func didReceive(data: Data) {
         lock.lock()
         let status = statusCode
         let isCancelled = cancelled
-        lock.unlock()
-        if isCancelled { return }
+        if isCancelled {
+            lock.unlock()
+            return
+        }
         if (200..<300).contains(status) {
-            lock.lock()
             lineBuffer.append(data)
             // Extract complete lines while holding the lock; delegate callbacks are serial but cancel is not.
             var lines: [Data] = []
-            while let newline = lineBuffer.firstIndex(of: 0x0A) {
-                lines.append(lineBuffer.subdata(in: lineBuffer.startIndex..<newline))
-                lineBuffer.removeSubrange(lineBuffer.startIndex...newline)
+            var consumed = lineBuffer.startIndex
+            while let newline = lineBuffer[consumed...].firstIndex(of: 0x0A) {
+                lines.append(lineBuffer.subdata(in: consumed..<newline))
+                consumed = lineBuffer.index(after: newline)
+            }
+            if consumed > lineBuffer.startIndex {
+                lineBuffer.removeSubrange(lineBuffer.startIndex..<consumed)
             }
             lock.unlock()
             for lineData in lines { feedLine(lineData) }
         } else {
-            lock.lock()
             if errorBody.count < 16_384 {
                 errorBody.append(data.prefix(16_384 - errorBody.count))
             }
@@ -351,7 +408,7 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func didComplete(error: Error?) {
         lock.lock()
         if completed {
             lock.unlock()
@@ -364,10 +421,7 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
         let leftover = lineBuffer
         lineBuffer = Data()
         let body = errorBody
-        let activeSession = self.session
         lock.unlock()
-
-        activeSession?.finishTasksAndInvalidate()
 
         if isCancelled {
             continuation.finish()
@@ -396,8 +450,7 @@ private final class SSEStreamHandle: NSObject, URLSessionDataDelegate, @unchecke
             return
         }
         if !leftover.isEmpty { feedLine(leftover) }
-        let finalEvents = parser.finish()
-        for event in finalEvents { continuation.yield(event) }
+        yield(parser.finish())
         continuation.finish()
     }
 }

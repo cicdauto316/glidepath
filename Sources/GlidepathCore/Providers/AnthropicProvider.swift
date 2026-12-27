@@ -23,13 +23,10 @@ public final class AnthropicProvider: ModelProvider, @unchecked Sendable {
                 do {
                     for try await event in sse {
                         if Task.isCancelled { break }
-                        if let error = ProviderSupport.sseError(from: event) {
-                            throw ProviderError.provider(message: error)
-                        }
+                        // Decode each event once and reuse the value for error detection and event parsing.
                         guard let value = try? JSONValue.parse(event.data) else { continue }
-                        if let error = value["error"] {
-                            let message = error["message"]?.stringValue ?? error.stringValue ?? error.jsonString()
-                            throw ProviderError.provider(message: message)
+                        if let error = ProviderSupport.sseErrorMessage(in: value) {
+                            throw ProviderError.provider(message: error)
                         }
                         let parsed = Self.parseEvent(value)
                         for streamEvent in parsed {
@@ -180,11 +177,11 @@ public final class AnthropicProvider: ModelProvider, @unchecked Sendable {
                 continue
             case .user:
                 var blocks: [JSONValue] = []
-                let text = message.text
+                let (text, images) = message.textAndImages
                 if !text.isEmpty {
                     blocks.append(["type": "text", "text": .string(text)])
                 }
-                for image in message.images {
+                for image in images {
                     blocks.append([
                         "type": "image",
                         "source": [
@@ -197,8 +194,9 @@ public final class AnthropicProvider: ModelProvider, @unchecked Sendable {
                 append(role: "user", blocks: blocks)
             case .assistant:
                 var blocks: [JSONValue] = []
-                if !message.text.isEmpty {
-                    blocks.append(["type": "text", "text": .string(message.text)])
+                let text = message.text
+                if !text.isEmpty {
+                    blocks.append(["type": "text", "text": .string(text)])
                 }
                 for call in message.toolCalls {
                     let input: JSONValue

@@ -142,15 +142,16 @@ public final class OpenAIResponsesProvider: ModelProvider, @unchecked Sendable {
             case .system:
                 continue
             case .user:
-                if message.isEmptyForProvider { continue }
-                if message.images.isEmpty {
-                    items.append(["role": "user", "content": .string(message.text)])
+                let (text, images) = message.textAndImages
+                if images.isEmpty && message.toolCalls.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+                if images.isEmpty {
+                    items.append(["role": "user", "content": .string(text)])
                 } else {
                     var content: [JSONValue] = []
-                    if !message.text.isEmpty {
-                        content.append(["type": "input_text", "text": .string(message.text)])
+                    if !text.isEmpty {
+                        content.append(["type": "input_text", "text": .string(text)])
                     }
-                    for image in message.images {
+                    for image in images {
                         content.append([
                             "type": "input_image",
                             "image_url": .string(image.dataURL),
@@ -159,8 +160,9 @@ public final class OpenAIResponsesProvider: ModelProvider, @unchecked Sendable {
                     items.append(["role": "user", "content": .array(content)])
                 }
             case .assistant:
-                if !message.text.isEmpty {
-                    items.append(["role": "assistant", "content": .string(message.text)])
+                let text = message.text
+                if !text.isEmpty {
+                    items.append(["role": "assistant", "content": .string(text)])
                 }
                 for call in message.toolCalls {
                     items.append([

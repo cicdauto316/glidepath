@@ -151,14 +151,140 @@ public extension JSONValue {
         for (key, value) in extra { dict[key] = value }
         return .object(dict)
     }
+
+    /// Compact UTF-8 JSON bytes for provider request bodies. Writes directly into a byte buffer instead of
+    /// going through JSONEncoder's boxed containers, which is several times faster on multi-megabyte vision
+    /// payloads. Object key order is unspecified, just like JSONEncoder without `.sortedKeys`.
+    public func encodedJSONData() throws -> Data {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(4096)
+        try JSONValue.writeJSON(self, into: &bytes)
+        return Data(bytes)
+    }
+
+    private static func writeJSON(_ value: JSONValue, into out: inout [UInt8]) throws {
+        switch value {
+        case .null:
+            out.append(contentsOf: [0x6E, 0x75, 0x6C, 0x6C])
+        case .bool(let flag):
+            if flag {
+                out.append(contentsOf: [0x74, 0x72, 0x75, 0x65])
+            } else {
+                out.append(contentsOf: [0x66, 0x61, 0x6C, 0x73, 0x65])
+            }
+        case .number(let number):
+            guard number.isFinite else { throw JSONValueError.invalidNumber(number) }
+            if number.rounded() == number, abs(number) < 9_007_199_254_740_992 {
+                var integer = Int(number)
+                if integer == 0 {
+                    out.append(0x30)
+                    return
+                }
+                if integer < 0 {
+                    out.append(0x2D)
+                    integer = -integer
+                }
+                var digits: [UInt8] = []
+                digits.reserveCapacity(20)
+                while integer > 0 {
+                    digits.append(UInt8(48 + integer % 10))
+                    integer /= 10
+                }
+                for digit in digits.reversed() { out.append(digit) }
+            } else {
+                out.append(contentsOf: String(number).utf8)
+            }
+        case .string(let string):
+            writeJSONString(string, into: &out)
+        case .array(let items):
+            out.append(0x5B)
+            var first = true
+            for item in items {
+                if !first { out.append(0x2C) }
+                first = false
+                try writeJSON(item, into: &out)
+            }
+            out.append(0x5D)
+        case .object(let object):
+            out.append(0x7B)
+            var first = true
+            for (key, item) in object {
+                if !first { out.append(0x2C) }
+                first = false
+                writeJSONString(key, into: &out)
+                out.append(0x3A)
+                try writeJSON(item, into: &out)
+            }
+            out.append(0x7D)
+        }
+    }
+
+    private static func writeJSONString(_ string: String, into out: inout [UInt8]) {
+        out.append(0x22)
+        let handled = string.utf8.withContiguousStorageIfAvailable { buffer -> Bool in
+            appendJSONEscaped(buffer, into: &out)
+            return true
+        }
+        if handled == nil {
+            // Non-contiguous UTF-8 (rare): scalar-by-scalar fallback.
+            for scalar in string.unicodeScalars {
+                if scalar.value < 0x20 || scalar.value == 0x22 || scalar.value == 0x5C {
+                    appendJSONEscape(scalar.value, into: &out)
+                } else {
+                    out.append(contentsOf: String(scalar).utf8)
+                }
+            }
+        }
+        out.append(0x22)
+    }
+
+    private static func appendJSONEscaped(_ buffer: UnsafeBufferPointer<UInt8>, into out: inout [UInt8]) {
+        var runStart = buffer.startIndex
+        var index = buffer.startIndex
+        let end = buffer.endIndex
+        while index < end {
+            let byte = buffer[index]
+            if byte == 0x22 || byte == 0x5C || byte < 0x20 {
+                if index > runStart {
+                    out.append(contentsOf: UnsafeBufferPointer(rebasing: buffer[runStart..<index]))
+                }
+                appendJSONEscape(UInt32(byte), into: &out)
+                runStart = index + 1
+            }
+            index += 1
+        }
+        if runStart < end {
+            out.append(contentsOf: UnsafeBufferPointer(rebasing: buffer[runStart..<end]))
+        }
+    }
+
+    private static func appendJSONEscape(_ code: UInt32, into out: inout [UInt8]) {
+        switch code {
+        case 0x22: out.append(contentsOf: [0x5C, 0x22])
+        case 0x5C: out.append(contentsOf: [0x5C, 0x5C])
+        case 0x0A: out.append(contentsOf: [0x5C, 0x6E])
+        case 0x0D: out.append(contentsOf: [0x5C, 0x72])
+        case 0x09: out.append(contentsOf: [0x5C, 0x74])
+        case 0x08: out.append(contentsOf: [0x5C, 0x62])
+        case 0x0C: out.append(contentsOf: [0x5C, 0x66])
+        default:
+            let hex: [UInt8] = [
+                0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+                0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+            ]
+            out.append(contentsOf: [0x5C, 0x75, 0x30, 0x30, hex[Int((code >> 4) & 0xF)], hex[Int(code & 0xF)]])
+        }
+    }
 }
 
 public enum JSONValueError: Error, LocalizedError {
     case invalidUTF8
+    case invalidNumber(Double)
 
     public var errorDescription: String? {
         switch self {
         case .invalidUTF8: return "Invalid UTF-8 data"
+        case .invalidNumber(let value): return "\(value) is not a valid JSON number."
         }
     }
 }
