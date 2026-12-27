@@ -1,0 +1,194 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import GlidepathCore
+import ImageIO
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+/// Maps coordinates in a captured screenshot (top-left origin, pixels) into global Quartz display
+/// coordinates (top-left origin of the main display, points) used by CGEvent.
+struct ScreenGeometry: Equatable, Sendable {
+    let displayID: CGDirectDisplayID
+    let pixelWidth: Int
+    let pixelHeight: Int
+    /// Bounds of the display in global Quartz points.
+    let cgBounds: CGRect
+
+    var scaleX: CGFloat { cgBounds.width / CGFloat(max(1, pixelWidth)) }
+    var scaleY: CGFloat { cgBounds.height / CGFloat(max(1, pixelHeight)) }
+
+    func cgPoint(pixelX: CGFloat, pixelY: CGFloat) -> CGPoint {
+        CGPoint(x: cgBounds.minX + pixelX * scaleX, y: cgBounds.minY + pixelY * scaleY)
+    }
+
+    func cgPoint(pixel: CGPoint) -> CGPoint {
+        cgPoint(pixelX: pixel.x, pixelY: pixel.y)
+    }
+}
+
+struct ScreenCaptureResult: Sendable {
+    let image: ImageAttachment
+    let geometry: ScreenGeometry
+    /// Signature of the raw frame (menu-bar rows excluded) used for settle detection.
+    let signature: UInt64?
+}
+
+/// One unencoded screenshot frame. JPEG encoding is deferred until settle detection picks the final frame, so
+/// intermediate check frames are cheap.
+struct CapturedFrame: @unchecked Sendable {
+    let image: CGImage
+    let geometry: ScreenGeometry
+    let signature: UInt64?
+}
+
+enum ScreenCaptureError: LocalizedError {
+    case permissionDenied
+    case noDisplay
+    case encodingFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .permissionDenied:
+            return "Screen Recording permission is not granted. Open Glidepath → Settings → Permissions, enable Screen Recording, then reopen Glidepath."
+        case .noDisplay:
+            return "No active display was available to capture."
+        case .encodingFailed(let detail):
+            return "Could not encode the screenshot: \(detail)"
+        }
+    }
+}
+
+/// Captures fresh, cursor-free frames of the display under the pointer (falling back to the main display).
+/// Glidepath's own windows (floating bar, overlays, confirmation dialog) are excluded from the capture so the
+/// model sees the user's real screen and annotations never pollute coordinates.
+@MainActor
+final class ScreenCaptureService {
+    static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    static func activeDisplayID() -> CGDirectDisplayID {
+        let mouse = NSEvent.mouseLocation
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }),
+           let id = displayID(for: screen) {
+            return id
+        }
+        return CGMainDisplayID()
+    }
+
+    /// Grabs the latest raw frame of the active display.
+    func captureFrame() async throws -> CapturedFrame {
+        guard CGPreflightScreenCaptureAccess() else {
+            throw ScreenCaptureError.permissionDenied
+        }
+
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
+            throw ScreenCaptureError.encodingFailed(error.localizedDescription)
+        }
+        guard !content.displays.isEmpty else { throw ScreenCaptureError.noDisplay }
+
+        let preferredID = Self.activeDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == preferredID }) ?? content.displays.first else {
+            throw ScreenCaptureError.noDisplay
+        }
+
+        let ownPID = getpid()
+        let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
+        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+
+        let configuration = SCStreamConfiguration()
+        configuration.width = display.width
+        configuration.height = display.height
+        configuration.showsCursor = false
+        configuration.captureResolution = .best
+        configuration.scalesToFit = true
+
+        let cgImage: CGImage
+        do {
+            cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        } catch {
+            throw ScreenCaptureError.encodingFailed(error.localizedDescription)
+        }
+
+        let bounds = CGDisplayBounds(display.displayID)
+        let geometry = ScreenGeometry(
+            displayID: display.displayID,
+            pixelWidth: cgImage.width,
+            pixelHeight: cgImage.height,
+            cgBounds: bounds
+        )
+        let signature = await Task.detached(priority: .userInitiated) { Self.frameSignature(cgImage) }.value
+        return CapturedFrame(image: cgImage, geometry: geometry, signature: signature)
+    }
+
+    /// Encodes a raw frame as JPEG and packages it for the model conversation.
+    func encodeFrame(_ frame: CapturedFrame, jpegQuality: Double = 0.82) async throws -> ScreenCaptureResult {
+        let quality = min(1.0, max(0.3, jpegQuality))
+        let cgImage = frame.image
+        let attachment = try await Task.detached(priority: .userInitiated) { () throws -> ImageAttachment in
+            let data = try Self.encodeJPEG(cgImage, quality: quality)
+            return ImageAttachment(
+                mimeType: "image/jpeg",
+                data: data,
+                width: cgImage.width,
+                height: cgImage.height,
+                source: .screen,
+                label: "Screen"
+            )
+        }.value
+        return ScreenCaptureResult(image: attachment, geometry: frame.geometry, signature: frame.signature)
+    }
+
+    /// One-shot capture (frame + JPEG).
+    func captureActiveDisplay(jpegQuality: Double = 0.82) async throws -> ScreenCaptureResult {
+        let frame = try await captureFrame()
+        return try await encodeFrame(frame, jpegQuality: jpegQuality)
+    }
+
+    /// Order-sensitive FNV-1a over every 8th byte of the frame, skipping the top ~3.5% of rows (the menu bar,
+    /// where the clock ticks every second) so a ticking clock alone never looks like screen motion. A still
+    /// screen yields the same signature; menus, dialogs, popovers, typing or animations below the menu bar
+    /// change it. Returns nil when the frame has no readable backing data.
+    nonisolated static func frameSignature(_ image: CGImage) -> UInt64? {
+        guard let cfData = image.dataProvider?.data else { return nil }
+        let data = cfData as Data
+        let height = max(1, image.height)
+        let rowBytes = max(1, image.bytesPerRow)
+        let topRows = min(height / 2, max(1, Int(Double(height) * 0.035)))
+        let start = min(data.count, topRows * rowBytes)
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            guard let base = raw.baseAddress else { return }
+            let length = raw.count
+            var offset = start
+            while offset < length {
+                hash ^= UInt64(base.load(fromByteOffset: offset, as: UInt8.self))
+                hash = hash &* 0x0000_0100_0000_01b3
+                offset += 8
+            }
+        }
+        return hash
+    }
+
+    private nonisolated static func encodeJPEG(_ image: CGImage, quality: Double) throws -> Data {
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            output as CFMutableData,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw ScreenCaptureError.encodingFailed("Could not create an image destination.")
+        }
+        let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            throw ScreenCaptureError.encodingFailed("The JPEG encoder rejected the frame.")
+        }
+        return output as Data
+    }
+}

@@ -1,0 +1,13 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/*
+!dist/.gitkeep
+*.xcuserstate
+xcuserdata/
+DerivedData/
+Fastlane/
+.env
+*.p8
+*.cer
+*.mobileprovision

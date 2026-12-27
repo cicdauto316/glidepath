@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Glidepath</string>
+	<key>CFBundleExecutable</key>
+	<string>Glidepath</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.glidepath.app</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Glidepath</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>26.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Glidepath listens only when you press the hotkey or click Talk, and sends your speech to the speech-to-text provider you choose (or transcribes on-device with Apple Speech). Speech is input only — Glidepath never speaks back.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Glidepath opens the camera only when your instruction explicitly asks for a webcam photo, and only when the model requests one.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Glidepath 0.1.0 — an independent native macOS computer-use agent. Not affiliated with OpenAI.</string>
+</dict>
+</plist>
