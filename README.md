@@ -12,6 +12,8 @@ Glidepath is an independent, original app in the spirit of OpenAI's Skydive inte
 
 <p align="center"><em>The floating control bar — hands-free voice listening. Collapse it to a corner pill (<img src="docs/images/floating-bar-collapsed.png" width="74" alt="collapsed pill">) when you want it out of the way.</em></p>
 
+<p align="center"><a href="https://github.com/cicdauto316/glidepath/releases/latest"><b>⬇ Download the latest DMG</b></a> &nbsp;·&nbsp; <a href="#speed">Speed</a> &nbsp;·&nbsp; <a href="#safety--control">Safety &amp; control</a> &nbsp;·&nbsp; <a href="#architecture">Architecture</a></p>
+
 > **Build status:** `GlidepathCore`'s **80 unit tests pass (80/80)** on macOS 27.2.1 with Swift 6.4.2 / SDK 26.5, and the release app builds cleanly, signs with the stable local `Glidepath Local Code Signing` identity, and packages into `dist/Glidepath-0.1.0.dmg` (sha256 `73cd0ccd5d6076cdd14325ec4d86dc7f26d33f9d8d0c5010122d8b0c5bad4ca2`). The signed DMG is attached to the [GitHub release](https://github.com/cicdauto316/glidepath/releases/latest). The speed pass was verified on a real Apple Silicon Mac with timing traces of app focus, screen capture, key lookup and model requests.
 
 ---
@@ -264,6 +266,10 @@ Computer-use agents usually fail at the seams: the app in front changes, a windo
 ## Speed
 
 Glidepath's local path from "action done" to "next screenshot ready for the model" is now tens of milliseconds, and the request path was cut several-fold. Measured on the Apple Silicon test Mac (release build, macOS 27.2.1):
+
+<p align="center">
+  <img src="docs/images/speed-benchmarks.png" width="860" alt="Before/after latency table: focus a running app 2,800 ms to 16 ms; API key lookup 7,300 ms to under 1 ms; request encoding 29.7 ms to 7.1 ms; screenshot payload 475 KB to 298 KB; cold app launch 617 ms">
+</p>
 
 | Operation | Before | After |
 |---|---|---|
