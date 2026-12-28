@@ -18,7 +18,7 @@ struct LatencySnapshot: Equatable, Sendable {
 
     var summary: String {
         var parts: [String] = []
-        if let lastFirstTokenMs { parts.append("first token \(lastFirstTokenMs) ms") }
+        if let firstTokenMs = firstTokenMs ?? lastFirstTokenMs { parts.append("first token \(Self.seconds(firstTokenMs))") }
         if let lastStepMs { parts.append("step \(Self.seconds(lastStepMs))") }
         if let lastToolMs { parts.append("tool \(lastToolMs) ms") }
         if let totalMs { parts.append("total \(Self.seconds(totalMs))") }

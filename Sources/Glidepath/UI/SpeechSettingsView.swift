@@ -202,12 +202,12 @@ struct SpeechSettingsView: View {
         SettingsCard(title: "Continuous Voice (Hands-Free)", systemImage: "mic.fill") {
             SettingsToggleRow(
                 title: "Continuous voice (hands-free)",
-                detail: "Keep one speech session open across turns: just talk after launch and after each task, without pressing Talk or the hotkey. While Glidepath is working, speaking a new instruction interrupts the current task and starts the new one instead.",
+                detail: "Keep one speech session open across turns: just talk after launch and after each task, without clicking Talk. While Glidepath is working, speaking a new instruction interrupts the current task and starts the new one instead.",
                 isOn: continuousVoiceBinding
             )
             VStack(alignment: .leading, spacing: 6) {
-                speechBullet("Auto-listen: when enabled in Voice mode, Glidepath arms itself at launch and again when a task finishes. The first microphone permission prompt only appears when you press Talk or the hotkey — launch never asks on its own.")
-                speechBullet("Mute and resume: click Mute (or press the hotkey while listening, or Esc Esc) to stop listening and keep auto-listen off. Click Resume or press the hotkey to start again. Switching to Typing with ⌘D stops listening; switching back rearms it.")
+                speechBullet("Auto-listen: when enabled in Voice mode, Glidepath arms itself at launch and again when a task finishes. The first microphone permission prompt only appears when you click Talk — launch never asks on its own.")
+                speechBullet("Mute and resume: click Mute (or press Esc Esc) to stop listening and keep auto-listen off. Click Resume to start again. Switching to Typing with ⌘D stops listening; switching back rearms it. The main hotkey only shows or hides the pill, so it never interrupts listening by accident.")
                 speechBullet("Interrupt while working: with a persistent session, just start talking while Glidepath works. The finished transcript cancels the old task and the new instruction starts as soon as it stops.")
                 speechBullet("Local voice gate and privacy: the microphone stays armed locally while hands-free is listening, but waiting silence is held in a short local pre-roll and is not streamed to a cloud provider. Only speech (plus trailing silence for turn detection) goes to the provider selected above. With Apple Speech, audio never leaves this Mac.")
                 speechBullet("Errors and reconnects: a missing key, denied microphone, or provider failure pauses auto-listen until you retry, switch provider, fix the setting, or save a key. If a provider closes a healthy session (for example Google Live's 10-minute cap), Glidepath reconnects automatically with backoff.")

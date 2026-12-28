@@ -24,6 +24,15 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let panel: FloatingPanel
     private let hostingView: NSHostingView<FloatingBarView>
+    /// Skydive-style reply textbox shown below the pill (never inside it, so the pill always stays small).
+    private let replyPanel: NSPanel
+    private let replyHostingView: NSHostingView<ReplyBubbleView>
+    private var replyVisible = false
+    private var replyUpdateScheduled = false
+    /// Hiding the bar — or the auto-dismiss timer firing once an answer is delivered — dismisses the reply
+    /// textbox. It stays dismissed when the pill is summoned again until new content arrives.
+    private var replyDismissed = false
+    private var replyAutoHideTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var layout: LayoutState
     private var anchoredScreen: NSScreen?
@@ -35,12 +44,19 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     init(model: AppModel) {
         self.model = model
         self.panel = FloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 764, height: 108),
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 80),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         self.hostingView = NSHostingView(rootView: FloatingBarView(model: model, voice: model.voice))
+        self.replyHostingView = NSHostingView(rootView: ReplyBubbleView(model: model))
+        self.replyPanel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 388, height: 80),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
         self.layout = LayoutState(
             visible: model.isBarVisible,
             collapsed: model.isBarCollapsed,
@@ -73,6 +89,20 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         panel.delegate = self
         panel.contentView = hostingView
         hostingView.wantsLayer = true
+
+        replyPanel.isFloatingPanel = true
+        replyPanel.level = .statusBar
+        replyPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        replyPanel.isOpaque = false
+        replyPanel.backgroundColor = .clear
+        replyPanel.hasShadow = false
+        replyPanel.hidesOnDeactivate = false
+        replyPanel.ignoresMouseEvents = true
+        replyPanel.isMovable = false
+        replyPanel.isReleasedWhenClosed = false
+        replyPanel.animationBehavior = .utilityWindow
+        replyPanel.contentView = replyHostingView
+        replyHostingView.wantsLayer = true
     }
 
     private func configureSubscriptions() {
@@ -82,8 +112,18 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
                 guard let self else { return }
                 self.layout.visible = visible
                 self.visibilityChanged(visible)
+                self.scheduleReplyUpdate()
             }
             .store(in: &cancellables)
+
+        // Any change to what the reply textbox shows triggers a re-measure and reposition below the pill.
+        // @Published emits in willSet, so the update is deferred to the next main-queue turn to read fresh state.
+        model.$isRunning.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$finalText.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$streamedText.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$activityLog.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$statusMessage.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$latencySnapshot.removeDuplicates().sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
 
         model.$isBarCollapsed
             .removeDuplicates()
@@ -145,7 +185,102 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             panel.orderFrontRegardless()
         } else {
             panel.orderOut(nil)
+            replyAutoHideTask?.cancel()
+            replyAutoHideTask = nil
+            replyDismissed = true
+            hideReplyBubble()
         }
+    }
+
+    // MARK: - Reply textbox
+
+    private func replyContentChanged() {
+        replyDismissed = false
+        replyAutoHideTask?.cancel()
+        replyAutoHideTask = nil
+        scheduleReplyUpdate()
+    }
+
+    private func scheduleReplyUpdate() {
+        guard !replyUpdateScheduled else { return }
+        replyUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.replyUpdateScheduled = false
+            self?.updateReplyBubble()
+        }
+    }
+
+    private func updateReplyBubble() {
+        guard layout.visible, !replyDismissed else {
+            hideReplyBubble()
+            return
+        }
+        let hasContent = model.isRunning
+            || !model.finalText.isEmpty
+            || !model.streamedText.isEmpty
+            || !model.activityLog.isEmpty
+            || model.statusMessage != nil
+        guard hasContent else {
+            hideReplyBubble()
+            return
+        }
+        replyHostingView.layoutSubtreeIfNeeded()
+        var size = replyHostingView.fittingSize
+        if size.width < 2 || size.height < 2 {
+            size = NSSize(width: ReplyBubbleMetrics.width + FloatingBarMetrics.shadowMargin * 2, height: 80)
+        }
+        let width = size.width.rounded()
+        let height = size.height.rounded()
+        let barFrame = panel.frame
+        let margin = FloatingBarMetrics.shadowMargin
+        // The bubble's visible top edge sits a few points below the bar's visible bottom edge; both panels
+        // carry a transparent shadow margin, so offset by it.
+        let top = barFrame.minY + margin - 3
+        var x = (barFrame.midX - width / 2).rounded()
+        var y = (top - height).rounded()
+        // Keep the textbox fully on-screen even when the pill is docked in a corner or near a display edge.
+        if let visible = (panel.screen ?? targetScreen())?.visibleFrame {
+            let gap: CGFloat = 6
+            let minX = visible.minX + gap
+            let maxX = max(minX, visible.maxX - width - gap)
+            x = min(max(x, minX), maxX)
+            y = max(y, visible.minY + gap)
+        }
+        let frame = NSRect(x: x, y: y, width: width, height: height)
+        replyPanel.setFrame(frame, display: true)
+        if !replyVisible || !replyPanel.isVisible {
+            replyVisible = true
+            replyPanel.orderFrontRegardless()
+        }
+        scheduleReplyAutoHide()
+    }
+
+    /// The reply textbox is transient: while a task runs it stays up with live activity and streaming text;
+    /// once the answer is delivered it dismisses itself after a short read window proportional to its length.
+    private func scheduleReplyAutoHide() {
+        replyAutoHideTask?.cancel()
+        replyAutoHideTask = nil
+        guard !model.isRunning else { return }
+        let statusError = model.statusMessage != nil && model.statusIsError
+        let text = model.finalText.isEmpty ? (model.statusMessage ?? "") : model.finalText
+        let delay: TimeInterval
+        if statusError {
+            delay = 6.0
+        } else {
+            delay = max(1.5, min(4.5, 1.1 + Double(text.count) * 0.018))
+        }
+        replyAutoHideTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.replyDismissed = true
+            self.hideReplyBubble()
+        }
+    }
+
+    private func hideReplyBubble() {
+        guard replyVisible || replyPanel.isVisible else { return }
+        replyVisible = false
+        replyPanel.orderOut(nil)
     }
 
     private func contentLayoutChanged(animated: Bool) {
@@ -172,8 +307,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
         let margin = FloatingBarMetrics.shadowMargin * 2
         return layout.collapsed
-            ? CGSize(width: 150 + margin, height: 36 + margin)
-            : CGSize(width: FloatingBarMetrics.cardWidth + margin, height: 60 + margin)
+            ? CGSize(width: 128 + margin, height: 28 + margin)
+            : CGSize(width: FloatingBarMetrics.cardWidth + margin, height: 42 + margin)
     }
 
     private func targetScreen() -> NSScreen? {
@@ -190,17 +325,14 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         let margin = FloatingBarMetrics.shadowMargin
         let width = size.width.rounded()
         let height = size.height.rounded()
-        // The visible card's top edge sits slightly below the top of the visible frame; the transparent
-        // shadow margin extends above it at status-bar level, so the top edge stays anchored while height changes.
+        // `.center` is the Skydive-style summoned pill: top-center of the screen for both the pill and the
+        // compact input bar. Dragging the pill to a top corner docks it there instead.
         let top = (visible.maxY - FloatingBarMetrics.topGap + margin).rounded()
         var x: CGFloat
-        if layout.collapsed {
-            switch layout.corner {
-            case .topLeft:
-                x = visible.minX + FloatingBarMetrics.sideGap - margin
-            case .topRight, .center:
-                x = visible.maxX - FloatingBarMetrics.sideGap - width + margin
-            }
+        if layout.collapsed && layout.corner != .center {
+            x = layout.corner == .topLeft
+                ? visible.minX + FloatingBarMetrics.sideGap - margin
+                : visible.maxX - FloatingBarMetrics.sideGap - width + margin
         } else {
             x = visible.midX - width / 2
         }
@@ -220,6 +352,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         }
         programmaticUntil = Date().addingTimeInterval(animated ? 0.45 : 0.06)
         panel.setFrame(frame, display: true, animate: animated)
+        if ProcessInfo.processInfo.environment["GLIDEPATH_TRACE"] == "1" {
+            let line = "[glidepath] snap frame=\(frame) visible=\(screen.visibleFrame) panel=\(panel.frame)\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
+        updateReplyBubble()
     }
 
     private func screensChanged() {
@@ -276,7 +413,8 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             } else if nearTop && nearRight {
                 model.collapseBar(to: .topRight)
             } else {
-                model.expandBar()
+                // Dropped anywhere else: the pill returns to the Skydive-style top-center spot.
+                model.collapseBar(to: .center)
             }
         } else {
             let nearLeftEdge = card.minX <= visible.minX + 90

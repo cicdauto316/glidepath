@@ -29,9 +29,8 @@ public struct ModelPickerItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Pure builder for the provider model picker. The same logic backs both the floating bar popover and
-/// Settings → Providers, so keeping it here lets the behavior (manual IDs surviving refreshes, capability
-/// badges, active-model handling) be unit-tested without a Mac.
+/// Pure builder for the provider model picker used by Settings → Providers. Keeping it here lets the behavior
+/// (manual IDs surviving refreshes, capability badges, active-model handling) be unit-tested without a Mac.
 public enum ModelPickerCatalog {
     public static func items(provider: ProviderConfig, fetched: [ModelInfo], activeModel: String) -> [ModelPickerItem] {
         var items: [ModelPickerItem] = []

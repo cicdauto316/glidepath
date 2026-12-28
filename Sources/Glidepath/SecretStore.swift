@@ -1,4 +1,5 @@
 import Foundation
+import GlidepathCore
 
 /// Private per-user store for API keys.
 ///
@@ -14,9 +15,7 @@ enum SecretStore {
     private static var loaded = false
 
     static func defaultFileURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("Glidepath").appendingPathComponent("secrets.json")
+        GlidepathPaths.dataDirectory().appendingPathComponent("secrets.json")
     }
 
     /// Points the store at another file (used by tests and tools).

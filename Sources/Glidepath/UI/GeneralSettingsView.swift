@@ -77,7 +77,7 @@ struct GeneralSettingsView: View {
     var body: some View {
         SettingsPage(
             title: "General",
-            subtitle: "Tune how Glidepath acts, how much context it keeps, and how the floating bar is summoned."
+            subtitle: "Tune how Glidepath acts, how much context it keeps, and how the floating pill is summoned."
         ) {
             speedCard
             contextCard
@@ -107,7 +107,7 @@ struct GeneralSettingsView: View {
 
             SettingsToggleRow(
                 title: "Show latency HUD",
-                detail: "Shows first-token latency, model step time, tool time, and total task time in the response header. Measured locally on this Mac for the current task.",
+                detail: "Shows first-token latency, model step time, tool time, and total task time at the bottom of the reply textbox. Measured locally on this Mac for the current task.",
                 isOn: showLatencyBinding
             )
 
@@ -162,9 +162,9 @@ struct GeneralSettingsView: View {
     private var hotkeysCard: some View {
         SettingsCard(title: "Keyboard Shortcuts", systemImage: "keyboard") {
             LabeledField(
-                "Main hotkey — show Glidepath and start listening (or typing)",
+                "Main hotkey — show or hide the centered pill",
                 hint: model.hotkeyRegistered
-                    ? "Registered system-wide. In Voice mode it starts listening; with hands-free listening it mutes/resumes; while Glidepath is working it stops the task."
+                    ? "Registered system-wide. Shows or hides the small centered pill; click the pill to open the input capsule and ask. While a task is running, click the pill to reveal Stop and the live running row."
                     : "This combination couldn't be registered — another app is probably using it. Pick a different shortcut."
             ) {
                 HStack(spacing: 8) {
@@ -184,10 +184,10 @@ struct GeneralSettingsView: View {
                 }
             }
             Divider()
-            shortcutRow(keys: "⌘D", text: "Switch between Voice and Typing. Registered globally while Glidepath is listening — including hands-free — and switching to Typing stops the microphone; while not listening it doesn't steal ⌘D from other apps.")
-            shortcutRow(keys: "esc esc", text: "Stop the running task and mute hands-free listening or stop a one-shot dictation. While idle, collapses the floating bar to its corner pill; again hides the pill until the hotkey brings it back.")
+            shortcutRow(keys: "⌘D", text: "Switch between Voice and Typing while Glidepath is listening — including hands-free; switching to Typing stops the microphone. In the capsule, the mic/keyboard button switches modes at any time. At rest ⌘D is not intercepted.")
+            shortcutRow(keys: "esc esc", text: "While working: stop the task and mute hands-free listening. When idle: hide the floating pill (the menu bar icon stays). When the pill is already hidden: stop one-shot listening or mute hands-free.")
             shortcutRow(keys: "↩", text: "Send a typed instruction. In the approval dialog, Return approves and Esc denies.")
-            shortcutRow(keys: "drag", text: "Drag the grip to move the bar. Drop it at the top-left or top-right corner to collapse it into a pill; click the pill to expand.")
+            shortcutRow(keys: "drag", text: "Drag the brand mark in the pill or capsule to move it. Drop at a top-left or top-right corner to dock the pill there; drop anywhere else to return to top-center.")
         }
     }
 

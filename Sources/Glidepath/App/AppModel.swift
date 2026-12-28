@@ -154,7 +154,7 @@ final class AppModel: ObservableObject {
 
     @Published var draftText = ""
     @Published var inputMode: InputMode = .voice
-    @Published var isBarVisible = true
+    @Published var isBarVisible = false
     @Published private(set) var isBarCollapsed: Bool
     @Published private(set) var dockCorner: BarCorner
     @Published var focusTypingRequest = 0
@@ -270,10 +270,10 @@ final class AppModel: ObservableObject {
         self.settings = loaded
         let defaults = UserDefaults.standard
         self.isBarCollapsed = defaults.bool(forKey: Self.collapsedDefaultsKey)
-        if let raw = defaults.string(forKey: Self.cornerDefaultsKey), let corner = BarCorner(rawValue: raw), corner != .center {
+        if let raw = defaults.string(forKey: Self.cornerDefaultsKey), let corner = BarCorner(rawValue: raw) {
             self.dockCorner = corner
         } else {
-            self.dockCorner = .topRight
+            self.dockCorner = .center
         }
         self.cameraDevices = CameraCaptureService.availableCameras()
         configureBindings()
@@ -326,8 +326,19 @@ final class AppModel: ObservableObject {
         applyHotkey()
         refreshPermissions()
         refreshCameras()
-        isBarVisible = true
+        // Hidden by default: no floating window sits on top of your apps. Press the main hotkey (⌃Space) to
+        // summon the centered pill, or launch with --show-bar / --settings.
+        let arguments = ProcessInfo.processInfo.arguments
+        isBarVisible = arguments.contains("--show-bar") || arguments.contains("--settings")
         ensureHandsFreeListening()
+        // Warm the screenshot pipeline and the installed-app catalog off the critical path so the first task's
+        // capture and first focus_app lookup are as fast as later ones.
+        Task { [weak self] in
+            guard let self else { return }
+            await self.toolCore.prewarm()
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            _ = InputController.installedApplications()
+        }
     }
 
     func shutdown() {
@@ -479,6 +490,7 @@ final class AppModel: ObservableObject {
     private func applyHotkey() {
         let ok = hotkeyManager.updateMainHotkey(settings.hotkey)
         hotkeyRegistered = ok
+        trace("register hotkey \(settings.hotkey.displayString): \(ok)")
         if !ok {
             setStatus("Couldn't register \(settings.hotkey.displayString) — another app may be using it. Pick a different shortcut in Settings → General.", error: true)
         }
@@ -744,7 +756,20 @@ final class AppModel: ObservableObject {
     // MARK: - Permissions & camera settings helpers
 
     func refreshPermissions() {
-        let snapshot = PermissionService.snapshot()
+        applyPermissions(PermissionService.snapshot())
+    }
+
+    /// Refreshes TCC status off the main thread so starting a task never waits on permission IPC.
+    private func refreshPermissionsInBackground() {
+        Task.detached(priority: .utility) { [weak self] in
+            let snapshot = PermissionService.snapshot()
+            await MainActor.run { [weak self] in
+                self?.applyPermissions(snapshot)
+            }
+        }
+    }
+
+    private func applyPermissions(_ snapshot: PermissionSnapshot) {
         let previousMicrophone = permissions.microphone
         let changed = snapshot != permissions
         permissions = snapshot
@@ -787,7 +812,7 @@ final class AppModel: ObservableObject {
             return
         }
         if !voice.isListening && startTask == nil && autoListenTask == nil {
-            setStatus("Microphone permission updated. Press \(settings.hotkey.displayString) to talk.", error: false)
+            setStatus("Microphone permission updated. Click Talk to speak.", error: false)
         }
     }
 
@@ -853,18 +878,28 @@ final class AppModel: ObservableObject {
         isBarVisible = false
     }
 
+    /// Collapse the compact bar back to the small pill. `.center` keeps it at the Skydive-style top-center
+    /// spot; `.topLeft` / `.topRight` dock it in a corner.
     func collapseBar(to corner: BarCorner) {
-        let resolved: BarCorner = corner == .center ? .topRight : corner
         isBarCollapsed = true
-        dockCorner = resolved
+        dockCorner = corner
         let defaults = UserDefaults.standard
         defaults.set(true, forKey: Self.collapsedDefaultsKey)
-        defaults.set(resolved.rawValue, forKey: Self.cornerDefaultsKey)
+        defaults.set(corner.rawValue, forKey: Self.cornerDefaultsKey)
     }
 
+    /// Expand the small pill into the compact input capsule, always at top-center. In Typing mode the input
+    /// field is focused immediately so you can click the pill once and start typing without a second click.
     func expandBar() {
+        let wasCollapsed = isBarCollapsed
         isBarCollapsed = false
-        UserDefaults.standard.set(false, forKey: Self.collapsedDefaultsKey)
+        dockCorner = .center
+        let defaults = UserDefaults.standard
+        defaults.set(false, forKey: Self.collapsedDefaultsKey)
+        defaults.set(BarCorner.center.rawValue, forKey: Self.cornerDefaultsKey)
+        if inputMode == .typing && wasCollapsed {
+            focusTypingRequest += 1
+        }
     }
 
     func toggleInputMode() {
@@ -880,11 +915,11 @@ final class AppModel: ObservableObject {
             if startTask != nil {
                 // Auto-listen is starting; no status needed.
             } else if isHandsFreePausedForDisplay {
-                setStatus("Hands-free voice is muted. Press \(settings.hotkey.displayString) or Resume to listen again.", error: false)
+                setStatus("Hands-free voice is muted. Click Resume to listen again.", error: false)
             } else if isHandsFreeBlockedForDisplay {
                 // Keep the existing error banner visible.
             } else {
-                setStatus("Voice mode — press \(settings.hotkey.displayString) or Talk to start listening.", error: false)
+                setStatus("Voice mode — click Talk to start listening.", error: false)
             }
         } else {
             // Switching to Voice while a task runs: rearm continuous listening for barge-in.
@@ -902,7 +937,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Manual Talk/hotkey start: clears mute and error blocks, then starts listening immediately.
+    /// Manual Talk start: clears mute and error blocks, then starts listening immediately.
     func startListening() {
         guard !voice.isListening, startTask == nil else { return }
         guard !isRunning || (settings.stt.continuousVoice && inputMode == .voice) else {
@@ -979,7 +1014,7 @@ final class AppModel: ObservableObject {
         case .granted:
             beginListening()
         case .notDetermined:
-            // Wait for the first manual Talk/hotkey press so launch never surprises the user with a TCC prompt.
+            // Wait for the first manual Talk press so launch never surprises the user with a TCC prompt.
             break
         case .denied, .restricted:
             isHandsFreeBlocked = true
@@ -1019,7 +1054,7 @@ final class AppModel: ObservableObject {
         if isRunning {
             draftText = cleaned
             isBarVisible = true
-            setStatus("Still working — press \(settings.hotkey.displayString) when done to send this instruction.", error: false)
+            setStatus("Still working — your instruction is in the input box. Send it when this task finishes.", error: false)
             return
         }
         startTask(cleaned)
@@ -1084,7 +1119,7 @@ final class AppModel: ObservableObject {
         guard disconnectAttempts <= 4 else {
             isHandsFreeBlocked = true
             cancelAutoListen()
-            setStatus("\(message) Press \(settings.hotkey.displayString) to try again.", error: true)
+            setStatus("\(message) Click Talk to try again.", error: true)
             return
         }
         let seconds = 1 << (disconnectAttempts - 1) // 1, 2, 4, 8 seconds
@@ -1118,7 +1153,7 @@ final class AppModel: ObservableObject {
             isHandsFreeBlocked = true
             cancelAutoListen()
             setStatus(
-                "The speech service closed the connection repeatedly. Press \(settings.hotkey.displayString) to try again.",
+                "The speech service closed the connection repeatedly. Click Talk to try again.",
                 error: true
             )
             isBarVisible = true
@@ -1140,31 +1175,28 @@ final class AppModel: ObservableObject {
 
     // MARK: - Hotkeys
 
+    /// Skydive-style summon: the main hotkey (default ⌃Space) shows a small pill centered on screen and
+    /// pressing it again hides it. Clicking the pill expands the compact bar.
     func handleMainHotkey() {
-        if pendingConfirmation != nil { return }
-        if isRunning {
-            stopTask()
+        trace("main hotkey pressed")
+        guard pendingConfirmation == nil else { return }
+        toggleBar()
+    }
+
+    func toggleBar() {
+        if isBarVisible {
+            trace("toggleBar -> hidden")
+            isBarVisible = false
             return
         }
+        trace("toggleBar -> shown (centered pill)")
+        isBarCollapsed = true
+        dockCorner = .center
         isBarVisible = true
-        if isBarCollapsed {
-            expandBar()
-        }
-        switch inputMode {
-        case .voice:
-            toggleDictation()
-        case .typing:
-            focusTypingRequest += 1
-        }
     }
 
     func handleDoubleEscape() {
-        let wasActive = isRunning
-            || pendingConfirmation != nil
-            || voice.isListening
-            || startTask != nil
-            || autoListenTask != nil
-        if wasActive {
+        if isRunning || pendingConfirmation != nil {
             // Esc Esc is the full stop: mute hands-free too so it does not quietly rearm afterwards.
             if settings.stt.continuousVoice && inputMode == .voice {
                 isHandsFreePaused = true
@@ -1175,10 +1207,20 @@ final class AppModel: ObservableObject {
             overlay.clearAll()
             setStatus("Stopped.", error: false)
             isBarVisible = true
-        } else if !isBarCollapsed {
-            collapseBar(to: dockCorner == .center ? .topRight : dockCorner)
-        } else {
-            hideBar()
+            return
+        }
+        if isBarVisible {
+            // Hide the floating pill/bar entirely; the menu bar icon remains.
+            isBarVisible = false
+            return
+        }
+        // Bar hidden and no task: Esc Esc still mutes hands-free / stops one-shot listening.
+        if voice.isListening || startTask != nil || autoListenTask != nil {
+            if settings.stt.continuousVoice && inputMode == .voice {
+                isHandsFreePaused = true
+            }
+            cancelSpeechRestart()
+            stopListening()
         }
     }
 
@@ -1219,8 +1261,17 @@ final class AppModel: ObservableObject {
         trace("task start: \(text)")
         latency.beginRun(providerName: activeProvider?.name ?? "", model: activeModel)
         publishLatency()
-        if settings.showLatencyHUD { isBarVisible = true }
-        refreshPermissions()
+        if !isBarVisible {
+            // A task started by voice while the bar was hidden: surface the small centered pill for progress.
+            isBarCollapsed = true
+            dockCorner = .center
+            isBarVisible = true
+        } else if !isBarCollapsed {
+            // Skydive-style: once the instruction is sent the top item folds back into the small pill —
+            // progress and the reply appear in the separate textbox underneath.
+            isBarCollapsed = true
+        }
+        refreshPermissionsInBackground()
 
         let config = AgentLoopConfiguration(settings: settings)
         let registry = self.registry

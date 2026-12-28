@@ -1,9 +1,9 @@
 import SwiftUI
 import GlidepathCore
 
-/// Searchable model picker shared by the floating bar popover and Settings → Providers.
-/// Supports switching providers (in the bar popover), refreshing the live catalog, capability ranking,
-/// and choosing any manual model ID for providers or private fine-tunes the catalog does not list.
+/// Searchable model picker used by Settings → Providers.
+/// Supports refreshing the live catalog, capability ranking, and choosing any manual model ID for providers
+/// or private fine-tunes the catalog does not list. Used by Settings → Providers.
 struct ProviderModelPicker: View {
     @ObservedObject var model: AppModel
     let providerID: String

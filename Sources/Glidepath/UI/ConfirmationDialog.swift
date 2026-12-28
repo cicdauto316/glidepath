@@ -45,10 +45,10 @@ struct ConfirmationDialogView: View {
                         .padding(9)
                 }
                 .frame(maxHeight: 96)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.26)))
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.5)))
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.8)
+                        .strokeBorder(Color.black.opacity(0.08), lineWidth: 0.8)
                 )
             }
 
@@ -97,25 +97,20 @@ struct ConfirmationDialogView: View {
         }
         .padding(20)
         .frame(width: 470, alignment: .leading)
-        .background(
-            ZStack {
-                VisualEffectBackground(material: .hudWindow, blending: .behindWindow)
-                Theme.panelTint.opacity(0.94)
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.28), Color.white.opacity(0.07)],
+                        colors: [Color.white.opacity(0.78), Color.white.opacity(0.12)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 1
+                    lineWidth: 0.9
                 )
+                .allowsHitTesting(false)
         )
-        .shadow(color: .black.opacity(0.46), radius: 22, x: 0, y: 10)
+        .shadow(color: .black.opacity(0.18), radius: 18, x: 0, y: 8)
         .padding(FloatingBarMetrics.shadowMargin + 4)
     }
 }
@@ -147,9 +142,9 @@ private struct QuietDialogButtonStyle: ButtonStyle {
             .frame(height: 32)
             .background(
                 Capsule()
-                    .fill((tint ?? Color.white).opacity(configuration.isPressed ? 0.20 : 0.09))
+                    .fill(tint.map { $0.opacity(configuration.isPressed ? 0.22 : 0.14) } ?? Color.black.opacity(configuration.isPressed ? 0.12 : 0.06))
             )
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8))
+            .overlay(Capsule().strokeBorder(Color.black.opacity(0.09), lineWidth: 0.8))
             .contentShape(Capsule())
     }
 }

@@ -48,7 +48,7 @@ struct PermissionSnapshot: Equatable, Sendable {
 /// TCC permission checks and requests. Prompts are always user-initiated from the UI.
 @MainActor
 enum PermissionService {
-    static func snapshot() -> PermissionSnapshot {
+    nonisolated static func snapshot() -> PermissionSnapshot {
         var snapshot = PermissionSnapshot()
         snapshot.accessibility = AXIsProcessTrusted()
         snapshot.screenRecording = CGPreflightScreenCaptureAccess()

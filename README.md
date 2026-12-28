@@ -2,37 +2,43 @@
 
 <img src="Resources/AppIcon-256.png" width="128" alt="Glidepath app icon — a paper plane climbing an amber glide trail on smoked glass">
 
-**A native macOS 26+ computer-use agent for Apple Silicon.** Press a hotkey, speak (or type) what you want done, and Glidepath watches your screen, moves its own cursor, clicks, types, annotates, and works across apps — with your choice of model behind it.
+**A native macOS 26+ computer-use agent for Apple Silicon.** Press `⌃Space` to summon a small pill, click it, speak (or type) what you want done, and Glidepath watches your screen, moves its own cursor, clicks, types, annotates, and works across apps — with your choice of model behind it.
 
 Glidepath is an independent, original app in the spirit of OpenAI's Skydive interaction model. It is **not affiliated with, endorsed by, or shipped by OpenAI**, uses no OpenAI assets or trademarks, and is not an Electron wrapper: it is Swift, SwiftUI, and AppKit compiled straight to a `.app`.
 
 <p align="center">
-  <img src="docs/images/floating-bar.png" width="760" alt="Glidepath's floating control bar in Listening mode, showing the provider/model chip, Voice toggle and hands-free speech status">
+  <img src="docs/images/floating-bar.png" width="620" alt="Glidepath's light Liquid Glass input capsule in Typing mode with the instruction Open Calculator typed in the field">
 </p>
 
-<p align="center"><em>The floating control bar — hands-free voice listening. Collapse it to a corner pill (<img src="docs/images/floating-bar-collapsed.png" width="74" alt="collapsed pill">) when you want it out of the way.</em></p>
+<p align="center"><em>The entire interface when you click the pill: one 372 pt light Liquid Glass input capsule — no model selector, no gear, no tabs.</em></p>
+
+<p align="center">
+  <img src="docs/images/demo.gif" width="760" alt="Animated demo: pressing the hotkey shows the small pill, clicking it opens the input capsule, typing Open Calculator sends the run_command open -a Calculator, the reply streams into a separate textbox below the pill and dismisses itself">
+</p>
+
+<p align="center"><em>Recorded from the installed build: the pill stays 28 pt tall, the capsule folds back into it on submit, <code>run_command</code> (<code>open -a Calculator</code>) runs in ~100 ms, the answer streams into the separate textbox below, and the textbox dismisses itself — ~1.0 s end to end with a local provider.</em></p>
 
 <p align="center"><a href="https://github.com/cicdauto316/glidepath/releases/latest"><b>⬇ Download the latest DMG</b></a> &nbsp;·&nbsp; <a href="#speed">Speed</a> &nbsp;·&nbsp; <a href="#safety--control">Safety &amp; control</a> &nbsp;·&nbsp; <a href="#architecture">Architecture</a></p>
 
-> **Build status:** `GlidepathCore`'s **80 unit tests pass (80/80)** on macOS 27.2.1 with Swift 6.4.2 / SDK 26.5, and the release app builds cleanly, signs with the stable local `Glidepath Local Code Signing` identity, and packages into `dist/Glidepath-0.1.0.dmg` (sha256 `73cd0ccd5d6076cdd14325ec4d86dc7f26d33f9d8d0c5010122d8b0c5bad4ca2`). The signed DMG is attached to the [GitHub release](https://github.com/cicdauto316/glidepath/releases/latest). The speed pass was verified on a real Apple Silicon Mac with timing traces of app focus, screen capture, key lookup and model requests.
+> **Build status:** `GlidepathCore`'s **80 unit tests pass (80/80)** on macOS 27.2.1 with Swift 6.4.2 / SDK 26.5, and the release app builds cleanly, signs with the stable local `Glidepath Local Code Signing` identity, and packages into `dist/Glidepath-0.1.0.dmg` (sha256 `b5c66bf1138c49413ac8133076a7972c4f01717f52f7670f08d1b9dfc7a7c92b`). The signed DMG is attached to the [GitHub release](https://github.com/cicdauto316/glidepath/releases/latest). The speed pass was verified on a real Apple Silicon Mac with timing traces of app focus, screen capture, key lookup and model requests.
 
 ---
 
 ## Highlights
 
-- **Floating top-center control bar.** Summon with `⌃Space`, drag it anywhere, drop it on a top-left or top-right corner to collapse it to a quiet pill, click the pill to expand.
-- **Voice in, screen out.** Speech is *only* ever transcribed into an instruction. Glidepath has **no text-to-speech, no spoken replies, and no TTS provider** — answers are on-screen text, annotations, and actions.
-- **Continuous hands-free voice.** On by default: just talk. Glidepath keeps one speech session open across turns, re-arms automatically at launch and after every task, and lets you interrupt a running task by simply speaking a new instruction. Mute/Resume (button, hotkey, or `Esc Esc`) stops it; waiting silence never leaves your Mac, and clean provider disconnects reconnect automatically.
-- **Switch providers and models anywhere.**
-  - From the bar: click the provider/model chip for a searchable picker with a provider menu, **Refresh Models**, capability badges, and a manual model-ID field.
-  - From Settings → Providers: every provider (built-in and custom) has the same picker, plus its own key, endpoint, headers, and body fields.
-  - Switches apply on the **very next model call**, even in the middle of a running task — the agent loop resolves the active provider/model before every step.
+- **Skydive-style floating pill, hidden until summoned.** Nothing floats over your apps at launch. Press `⌃Space` (Skydive's default shortcut) to show a small light Liquid Glass pill at top center; press `⌃Space` again and it disappears. The pill stays small: it shows a brand mark, a state glyph (keyboard, mic, level bars, spinner) and one word — `Glidepath`, `Listening`, `Working`, `Muted` or `Paused` — never a model selector, gear, chevron or text.
+- **One minimal input capsule.** Click the pill and it expands to a single 372 pt glass capsule: brand-mark drag handle, then either the Typing row (keyboard icon, `Ask Glidepath…` field, mic button that turns into an amber send arrow when you type) or the Voice row (Talk/Mute, level bars, live transcript, provider line, keyboard button). Submitting folds it straight back into the pill. Clicking the pill while a task runs opens a compact running row with the live instruction, Mute/Resume (hands-free voice) and a red **Stop**.
+- **Replies live in their own textbox — and dismiss themselves.** Assistant text, tool activity and status stream into a separate Liquid Glass textbox below the pill (a click-through, non-activating panel, so the pill itself never grows and nothing steals your focus). While a task runs the textbox stays up; once the answer is delivered it auto-dismisses after a short read window proportional to the text length (1.5–4.5 s; 6 s for errors) and stays gone until there is new content to show.
+- **Voice in, screen out.** Speech is *only* ever transcribed into an instruction. Glidepath has **no text-to-speech, no spoken replies, and no TTS provider** — answers are on-screen text and actions.
+- **Continuous hands-free voice.** On by default: just talk. Glidepath keeps one speech session open across turns, re-arms automatically at launch and after every task, and lets you interrupt a running task by simply speaking a new instruction. **Mute/Resume** (voice button, or `Esc Esc` to mute) stops it; waiting silence never leaves your Mac, and clean provider disconnects reconnect automatically.
+- **Switch providers and models from Settings.** Menu bar icon → **Provider & Model…** opens Settings → Providers (or **Settings…** → Providers). Every provider — built-in and custom — has the same searchable picker with **Refresh Models**, capability badges, and a manual model-ID field; the active provider is badged **ACTIVE**. Switches apply on the **very next model call**, even in the middle of a running task — the agent loop resolves the active provider/model before every step.
 - **Bring your own model.** Kilo Gateway (default), OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, xAI, DeepSeek, Ollama, LM Studio, and fully custom endpoints speaking OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
 - **Seven speech-to-text options + free on-device fallback.** Deepgram (Flux / Nova-3), Google Gemini Transcribe Live (free tier), ElevenLabs Scribe v3 Live (speech-to-text only), AssemblyAI Realtime, OpenAI Realtime transcription, Groq Whisper, custom OpenAI-compatible transcription, and Apple's on-device `SpeechAnalyzer`/`SpeechTranscriber` (macOS 26, no key, no network).
 - **Real computer use, the fast way.** Continuous screen vision via ScreenCaptureKit, its own animated cursor and annotations, synthetic clicks/drags/scroll/keys/typing, accessibility-tree reading (`read_ui`), reliable app focusing/launching, and a privacy-gated webcam `take_photo` tool.
 - **Shell & Shortcuts for maximum speed.** `run_command` runs any zsh command (foreground, or detached with `background=true` and polled/stopped via `check_command`) — `open -a "Google Chrome"`, `open https://…`, `shortcuts run "Name"`, `mdfind`, `git`, `defaults` — so Glidepath uses the terminal instead of clicking through the UI whenever that is faster. Keyboard shortcuts are preferred over menus, and `focus_app` opens or switches to any installed app by name, partial name or bundle ID (e.g. "Pages" → Pages Creator Studio).
-- **You stay in control.** Stop whenever you like with the **Stop** button, `Esc Esc`, or the hotkey. Moving the mouse or typing on the keyboard does *not* abort the run — you can watch, point, or work alongside Glidepath. Sensitive actions (deleting, sending, buying, permissions, dangerous shell commands…) need per-action approval in a focused confirmation card: **Return** approves, **Esc** denies, or stop the task.
-- **Resilient to a moving screen.** Every click, drag, scroll, key press and text entry is validated against the world the model's screenshot was taken from: if the frontmost app changed, the focused window moved or resized, the display configuration changed, the point is under Glidepath's own floating bar, or the cursor is being warped away, the action is refused with a clear reason and a fresh screenshot instead of landing in the wrong place. See [Resilience](#resilience-target-changes-cursor-drift-and-loops).
+- **You stay in control.** Stop whenever you like with the **Stop** button (click the pill while it runs) or `Esc Esc`. Moving the mouse or typing on the keyboard does *not* abort the run — you can watch, point, or work alongside Glidepath, and the main hotkey only shows or hides the pill. Sensitive actions (deleting, sending, buying, permissions, dangerous shell commands…) need per-action approval in a focused confirmation card: **Return** approves, **Esc** denies, or stop the task.
+- **Resilient to a moving screen.** Every click, drag, scroll, key press and text entry is validated against the world the model's screenshot was taken from: if the frontmost app changed, the focused window moved or resized, the display configuration changed, the point is under one of Glidepath's own panels (pill, capsule, reply textbox, approval card, Settings), or the cursor is being warped away, the action is refused with a clear reason and a fresh screenshot instead of landing in the wrong place. See [Resilience](#resilience-target-changes-cursor-drift-and-loops).
+- **Light Liquid Glass UI.** The pill, input capsule and reply textbox are built with macOS 26's native Liquid Glass (`.glassEffect`) in a light palette with warm amber accents — small, unobtrusive, and legible over any wallpaper.
 - **Tuned for speed, honest about physics.** Native app, latest-frame capture, shared keep-alive model connections, a direct JSON request encoder, cached image encodings, downscaled screenshots with exact click mapping, LaunchServices app activation, non-blocking key storage, streamed tool execution, screen-settle detection, prompt caching, optional eager start from stable partial transcripts, and a latency HUD. See [Speed](#speed).
 
 ---
@@ -92,7 +98,7 @@ xattr -dr com.apple.quarantine /Applications/Glidepath.app
 open /Applications/Glidepath.app
 ```
 
-Glidepath is a menu-bar accessory (`LSUIElement`): on launch it shows the floating bar and a paper-plane icon appears in the menu bar. There is no Dock icon until you open Settings.
+Glidepath is a menu-bar accessory (`LSUIElement`): on launch it stays hidden — nothing floats over your apps; a paper-plane icon appears in the menu bar. Press `⌃Space` to show the pill. There is no Dock icon until you open Settings.
 
 ---
 
@@ -100,53 +106,61 @@ Glidepath is a menu-bar accessory (`LSUIElement`): on launch it shows the floati
 
 ### First run: permissions
 
-Open the bar's gear button (or menu bar icon → **Settings…**, `⌘,`) → **Permissions**. Glidepath requests each permission only when you trigger it, and the status refreshes every 2 seconds while Settings is open.
+Click the menu bar paper-plane icon → **Settings…** → **Permissions**. Glidepath requests each permission only when you trigger it, and the status refreshes every 2 seconds while Settings is open.
 
 | Permission | Why | Trigger |
 |---|---|---|
 | **Accessibility** | Post synthetic clicks/drags/keys, read the accessibility tree (`read_ui`), run the `Esc Esc` stop gesture | **Grant Access** |
 | **Screen Recording** | Capture the active display so the model can see the screen | **Grant Access** (usually needs quitting and reopening Glidepath afterwards) |
-| **Microphone** | Voice input for the chosen speech recognizer | First time you start listening, or **Request Access** |
+| **Microphone** | Voice input for the chosen speech recognizer | First time you start listening (Talk), or **Request Access** |
 | **Camera** | Only for `take_photo` when your instruction explicitly asks for a webcam photo, or the test button | First photo/test, or **Request Access** |
 
 > **Code signing & permissions:** macOS ties TCC permissions to the app's designated code requirement, not its name or path. An **ad-hoc** signature (`codesign -s -`) has a requirement of `cdhash H"…"`, which changes on every rebuild: System Settings can keep showing a toggle as on while the rebuilt app is silently treated as a stranger. `build_mac_app.sh` therefore signs with a stable self-signed local certificate (`designated => identifier "com.glidepath.app" and certificate leaf = H"…"`), so once you grant permissions they survive future rebuilds. Moving from an ad-hoc build (or forcing `GLIDEPATH_ADHOC=1`) invalidates the old grants: run `tccutil reset <Service> com.glidepath.app` for `ScreenCapture`, `Accessibility`, `Microphone`, `Camera` (or remove the stale entries in System Settings) and grant once more. On a new Mac the certificate is created automatically on the first build; `scripts/create_signing_cert.sh` can also be run directly.
 
-### The floating bar
+### The pill, the input capsule, and the reply textbox
 
-- **Summon / talk:** `⌃Space` (configurable in General). In Voice mode it starts listening if you're muted; while hands-free is listening it mutes; while Glidepath is working it stops the task.
-- **Continuous voice (default):** In Voice mode with continuous voice on, press **Talk** (or the hotkey) once on first run to grant the microphone, then just speak. Glidepath keeps the speech session open and listens for the next instruction after each task without another button press. See [Continuous voice (hands-free)](#continuous-voice-hands-free).
-- **Mute / Resume:** while hands-free is listening the voice button reads **Mute** (and the hotkey or `Esc Esc` also mutes). Auto-listen stays off until you click **Resume** or press the hotkey. Switching to Typing with `⌘D` stops listening and switching back to Voice rearms it.
-- **Interrupt while working:** in continuous voice, just start talking while a task runs. The running row shows a live mic/level and “Talk to interrupt”; the finished transcript cancels the current task and Glidepath starts the new instruction as soon as the old one stops (never two runs at once).
-- **Voice / Typing toggle:** `⌘D` — flips between speaking and typing an instruction; in Typing mode the input field is focused.
-- **One-shot voice:** turn off **Continuous voice** in Settings → Speech to get press-to-talk behavior: click **Talk** or press the hotkey, speak, pause, and the session stops after sending the transcript.
+<p align="center">
+  <img src="docs/images/floating-bar-collapsed.png" width="300" alt="Glidepath's small top-center pill: brand mark, keyboard icon and the word Glidepath">
+  &nbsp;&nbsp;
+  <img src="docs/images/reply-textbox.png" width="480" alt="Glidepath's reply textbox under the pill, showing the tool activity, the reply Opened Calculator and the latency HUD">
+</p>
+
+<p align="center"><em>Left: the whole idle UI — a 28 pt pill with no model chip, gear or chevron. Right: during a run and right after it, the pill stays small and activity, the answer and the optional latency HUD appear in a separate textbox underneath.</em></p>
+
+- **Summon / hide:** `⌃Space` (configurable in General) toggles a small pill at top center: press once to show it, press again and it goes away. No floating window sits on top of your apps while it is hidden — only the menu bar paper-plane icon remains. The hotkey never starts listening, sends, mutes or stops anything by itself.
+- **The pill:** 28 pt tall, light Liquid Glass — brand mark, state icon (keyboard, mic, level bars, or a spinner) and one word: `Glidepath`, `Listening`, `Working`, `Muted` or `Paused`. Click anywhere on it to expand the input capsule.
+- **The input capsule (372 pt):** opens at top center. In Typing mode the field is focused immediately, so one click on the pill is enough to start typing. The left brand mark is the drag handle. `⌘D` (or the mic/keyboard button in the capsule) flips between Voice and Typing. While a task is running, clicking the pill opens a compact running row: status eyebrow, the live instruction, a Mute/Resume or Listen button when continuous voice is on, and the red **Stop** button.
+- **Submitting folds it back into the pill.** Press `Return` (or the amber send arrow) to send a typed instruction; a spoken instruction does the same. The capsule collapses to the pill while the task runs — progress, activity and the reply never inflate the pill.
+- **The reply textbox:** a separate Liquid Glass box (360 pt wide) centered under the pill in its own click-through, non-activating panel. It shows status messages (permission hints, missing keys, model errors, cancellation notices), the two most recent tool/activity rows with plain-English summaries and results, and the streaming/final assistant text (up to 10 lines, auto-scrolled). Screenshot pixels are never rendered — only activity notes. It is **transient**: while a task runs it stays visible; once the answer is delivered it dismisses itself after `max(1.5, min(4.5, 1.1 + characters × 0.018))` seconds (about 1.5–2 s for a short reply, capped at 4.5 s) or 6 s for status errors. New activity or text brings it back; hiding the pill dismisses it and it stays dismissed when the pill is summoned again until new content arrives.
+- **Latency HUD:** enable in Settings → General to see first-token, step, tool, and total timings measured on this Mac at the bottom of the reply textbox.
+- **Drag & dock:** drag the brand mark in the pill or capsule to move it. Drop the pill at a top-left or top-right corner to dock it there; drop it anywhere else and it returns to top center. Dropping the capsule near a top corner collapses and docks it there too.
+- **Continuous voice (default):** in Voice mode with continuous voice on, click **Talk** once on first run to grant the microphone, then just speak. Glidepath keeps the speech session open and listens for the next instruction after each task without another button press. See [Continuous voice (hands-free)](#continuous-voice-hands-free).
+- **Mute / Resume:** while hands-free is listening the voice button reads **Mute** (and `Esc Esc` also mutes when the pill is hidden). Auto-listen stays off until you click **Resume**. Switching to Typing with `⌘D` stops listening and switching back to Voice rearms it.
+- **Interrupt while working:** in continuous voice, just start talking while a task runs. Speaking a new instruction shows “Redirecting…” in the reply textbox, cancels the current task and Glidepath starts the new instruction as soon as the old one stops (never two runs at once). Click the pill to reveal the running row (with Mute/Resume) if you want to watch or stop it directly.
+- **One-shot voice:** turn off **Continuous voice** in Settings → Speech to get click-to-talk behavior: click **Talk**, speak, pause, and the session stops after sending the transcript.
 - **Eager start:** with **eager start** on streaming providers, a stable partial transcript starts the task early; the final transcript is matched against it so nothing is sent twice, and in continuous mode the session stays open.
-- **Typing:** switch with `⌘D`, type, press **Return**.
-- **Stop:** **Stop** button, `Esc Esc`, or the main hotkey while running. `Esc Esc` while listening also mutes hands-free. Moving the mouse or typing on the keyboard never cancels a run — you can watch or point at the screen while Glidepath works.
-- **Activity & response:** the response card streams the model's text, lists every tool call with a plain-English summary and result, shows an image-attachment note when a screenshot/photo joins the conversation, and auto-scrolls. **Clear** resets it. Screenshot pixels are not rendered in the card — only the activity notes.
-- **Latency HUD:** enable in Settings → General to see first-token, step, tool, and total timings measured on this Mac.
-- **Model chip:** shows the active provider and model. Click it to switch provider/model on the fly; see [Switching providers and models](#switching-providers-and-models).
-- **Drag & dock:** use the dotted grip at the far left. Drop near the top-left or top-right corner to collapse into a pill; drop anywhere else to snap back to top-center. The pill can be dragged along the top edge and clicked to expand. `Esc Esc` while idle collapses the bar; again hides it.
-- **Status banner:** permission hints, missing keys, model errors, and cancellation notices appear just below the input row and can be dismissed.
+- **Typing:** switch with `⌘D` (or the keyboard button), type, press `Return`.
+- **Stop:** **Stop** button (click the pill while it runs) or `Esc Esc`. `Esc Esc` while listening also mutes hands-free. Moving the mouse or typing on the keyboard never cancels a run — you can watch or point at the screen while Glidepath works.
+- **Where's the model selector?** Deliberately not in the pill or capsule. Switch via the menu bar icon → **Provider & Model…**, or Settings → Providers; see [Switching providers and models](#switching-providers-and-models).
 
 ### Hotkeys
 
 | Shortcut | Action |
 |---|---|
-| `⌃Space` (default; 5 presets in General) | Show bar; Voice mode: talk when idle, mute when hands-free listening, retry when paused; Typing mode: focus typing field; while running: stop the task |
-| `⌘D` | Switch Voice ↔ Typing (registered globally while listening or starting — including hands-free — so it can still stop the mic; at rest it doesn't steal `⌘D` from other apps) |
-| `Esc Esc` | Stop task, stop one-shot listening, and mute hands-free voice so it doesn't auto-rearm; while idle collapse the bar to its corner pill; again hide the pill |
-| `↩` | Send typed instruction; in the approval card, **Approve** |
+| `⌃Space` (default; presets in General) | Show/hide the small centered pill (Skydive's default shortcut). Click the pill to expand the input capsule. It never starts, stops or mutes a task by itself |
+| `⌘D` | Switch Voice ↔ Typing (also works via the capsule's mic/keyboard button). Registered globally only while listening or starting — including hands-free — so it can still stop the mic; at rest it doesn't steal `⌘D` from other apps |
+| `Esc Esc` | While working: stop the task and mute hands-free voice. When idle: hide the pill. When the pill is already hidden: stop one-shot listening or mute hands-free voice |
+| `↩` | Send a typed instruction; in the approval card, **Approve** |
 | `Esc` | In the approval card, **Deny** |
 
 ---
 
 ## Switching providers and models
 
-Every provider has first-class model switching:
+The floating bar no longer carries a provider/model chip — the pill stays minimal. Every provider still has first-class model switching in Settings:
 
-1. **Floating bar chip** → popover with a provider picker, the active model, search across names/IDs/capabilities, **Refresh Models**, rows with capability badges (Vision + tools, Vision, Tools, context size), and a **Manual model ID** field with **Use**. Picking a model closes the popover.
-2. **Settings → Providers** → select any provider in the sidebar (the active one is badged **ACTIVE**). The **Model** card embeds the same searchable picker, Refresh Models button, fetch status, and manual ID field.
-3. **Mid-task switching:** the agent resolves provider + model before every step. Change the model chip while Glidepath is working and the next model call uses the new model, keeping the conversation and tool history. (The new model still needs vision + tool-calling support to finish the task well.)
+1. **Menu bar icon → Provider & Model…** opens Settings straight to **Providers** (the active provider is badged **ACTIVE**). Select any provider in the sidebar: its **Model** card embeds the searchable picker — search across names/IDs/capabilities, **Refresh Models** with fetch status, rows with capability badges (Vision + tools, Vision, Tools, context size), and a **Manual model ID** field with **Use**. Picking a model applies it immediately.
+2. **Mid-task switching:** the agent resolves provider + model before every step. Open Settings while Glidepath is working, pick another model/provider and close Settings — the next model call uses it while keeping the conversation and tool history. (While Settings is frontmost, pointer actions on your other apps are refused by the target guard; returning focus to the target app resumes the run.) The new model still needs vision + tool-calling support to finish the task well.
 
 How model lists work:
 
@@ -205,11 +219,11 @@ Google notes: get a key at `aistudio.google.com/apikey`, leave Language empty or
 Continuous voice is **on by default** (`stt.continuousVoice` in `settings.json`; older settings files decode with it on). It mirrors the always-listening, interrupt-by-talking interaction feel of OpenAI's Skydive study — not its private co-located realtime audio-visual model loop.
 
 - **One persistent session.** `VoiceController` stays in its listening phase after a turn commits instead of tearing the provider session down. `TurnDetector` is reused across turns, ignoring duplicate/stale provider finals and accepting a repeated command once local speech starts a new utterance.
-- **Automatic arming.** In Voice mode Glidepath auto-listens at launch (only when microphone permission is already granted — it never fires the first-run macOS TCC prompt on its own), after every task finishes, and when switching back to Voice from Typing. Press **Talk** or the hotkey once to grant the microphone on first use.
-- **Mute and resume.** Clicking **Mute**, pressing the main hotkey while listening, or `Esc Esc` sets a session mute and blocks auto-listen until you click **Resume** or press the hotkey again. Switching to Typing (`⌘D`) stops listening and cancels pending auto-listen; switching back to Voice rearms it (respecting mute).
-- **Input-only capture, transient failures retry.** `AudioCaptureEngine` uses an `AudioQueue` targeting mono PCM16 at the provider's rate (16 kHz, 24 kHz for OpenAI Realtime) in 40 ms buffers with three queued buffers. It never activates the default output device, so Core Audio does not build a mic+speaker aggregate whose wired buffer can fail `mlock` under memory pressure (the old `AVAudioEngine` path's `com.apple.coreaudio.avfaudio error 2003329396`). A Core Audio start failure is retried three times inside the session (0.4/0.8/1.6 s, notice “Microphone unavailable — retrying…”); if capture still fails, armed hands-free stays armed and retries with 1/2/4/8 s backoff (status “Microphone unavailable — retrying automatically…”). Only after 4 failed reconnect rounds does it pause hands-free with the retry hotkey.
-- **Other failures block auto-retry.** A denied microphone, missing speech key, or provider/transport failure surfaces the error and pauses hands-free until you retry, toggle continuous voice, switch provider, save/remove a key, or grant microphone access. This prevents reconnect loops against a misconfigured provider.
-- **Interrupting a running task (barge-in).** With a persistent session, speaking while Glidepath works commits a new instruction: it is stored as the pending instruction and the current run is cancelled; `finishRun` then starts the pending instruction (never concurrent runs). A newer spoken instruction replaces an older pending one. While running, the bar shows a live mic/level, “Talk to interrupt”, and a Mute/Resume control.
+- **Automatic arming.** In Voice mode Glidepath auto-listens at launch (only when microphone permission is already granted — it never fires the first-run macOS TCC prompt on its own), after every task finishes, and when switching back to Voice from Typing. Click **Talk** in the capsule once to grant the microphone on first use.
+- **Mute and resume.** Clicking **Mute** or pressing `Esc Esc` sets a session mute and blocks auto-listen until you click **Resume**. The main hotkey only shows or hides the pill, so it never mutes or interrupts listening. Switching to Typing (`⌘D`) stops listening and cancels pending auto-listen; switching back to Voice rearms it (respecting mute).
+- **Input-only capture, transient failures retry.** `AudioCaptureEngine` uses an `AudioQueue` targeting mono PCM16 at the provider's rate (16 kHz, 24 kHz for OpenAI Realtime) in 40 ms buffers with three queued buffers. It never activates the default output device, so Core Audio does not build a mic+speaker aggregate whose wired buffer can fail `mlock` under memory pressure (the old `AVAudioEngine` path's `com.apple.coreaudio.avfaudio error 2003329396`). A Core Audio start failure is retried three times inside the session (0.4/0.8/1.6 s, notice “Microphone unavailable — retrying…”); if capture still fails, armed hands-free stays armed and retries with 1/2/4/8 s backoff (status “Microphone unavailable — retrying automatically…”). Only after 4 failed reconnect rounds does it pause hands-free with a “Click Talk to try again” message.
+- **Other failures block auto-retry.** A denied microphone, missing speech key, or provider/transport failure surfaces the error in the reply textbox and pauses hands-free until you retry (Talk), toggle continuous voice, switch provider, save/remove a key, or grant microphone access. This prevents reconnect loops against a misconfigured provider.
+- **Interrupting a running task (barge-in).** With a persistent session, speaking while Glidepath works commits a new instruction: it is stored as the pending instruction and the current run is cancelled; `finishRun` then starts the pending instruction (never concurrent runs). A newer spoken instruction replaces an older pending one. Click the pill during a run to see the running row — status (e.g. “Talk to interrupt”), the live instruction, a live mic/level, and a Mute/Resume/Listen button. With the pill kept small, the reply textbox shows the redirect status.
 - **Eager start in continuous mode.** An eager start begins the task while the session stays open. When the provider's final arrives, it is matched against the eager partial with `VoiceTextMatch` within a 6 s window and ignored if it is the same utterance; a different final is treated as a new instruction/barge-in, and stale eager state expires. A local-silence commit also tells providers whose commit is not a no-op (e.g. OpenAI Realtime) to finalize.
 - **Local voice gate and privacy.** The microphone stays armed locally while hands-free is listening, but a `SpeechAudioGate` holds waiting silence in a bounded ~400 ms PCM16 pre-roll buffer and does not stream it. Speech onset flushes the pre-roll plus the current chunk; once sending starts, chunks (including trailing silence) are forwarded so server-side end-of-turn detection can hear the pause. `finishTurn()` resets the gate on commit; a short noise burst that produces no pending transcript stops sending after ~2.5 s. With Apple Speech, audio never leaves the Mac.
 - **Reconnect on clean disconnects.** When a provider closes a healthy session (for example Google Live's 10-minute cap), `VoiceController` reports a clean disconnect rather than an error. Armed hands-free reconnects with 1/2/4/8 s backoff; a session that becomes ready resets the counter, while more than 4 consecutive closes without a ready state blocks auto-retry with an explanatory message. In one-shot mode or when not armed, the old “speech service closed the connection” message is shown.
@@ -231,10 +245,10 @@ The camera is off by default and private by design:
 
 ## Safety & control
 
-- **Stop only when you say so:** moving the mouse, dragging, scrolling or typing on the keyboard does **not** interrupt a running task. Stop explicitly with the **Stop** button, `Esc Esc`, or the main hotkey; Glidepath clears its annotations and hides its cursor when stopped.
+- **Stop only when you say so:** moving the mouse, dragging, scrolling or typing on the keyboard does **not** interrupt a running task. Stop explicitly with the **Stop** button (click the pill while it runs) or `Esc Esc`; Glidepath clears its annotations and hides its cursor when stopped. The main hotkey only shows or hides the pill; it never stops, mutes or sends anything by itself. (With hands-free continuous voice on, speaking a new instruction intentionally redirects the task; mute or switch to Typing to stop that.)
 - **Per-action confirmation:** the system prompt instructs the model to call `request_confirmation` before destructive, irreversible, financial, account, permission, or system-level actions (and for sensitive shortcuts like `⌘Q`, destructive terminal commands, form submissions). The approval card shows the request summary, reason, and optional details: **Approve** (Return), **Deny** (Esc), or **Stop task**. Approve applies to that single action only.
 - **Hard blocks:** a safety policy in `GlidepathCore` enforces confirmation for dangerous key combinations and for privileged or destructive shell commands (`sudo`, `rm -rf`, `diskutil erase`, `shutdown`, `killall`, `curl | sh`, `git push --force`, …) even if the model doesn't ask.
-- **Own UI is excluded:** every screenshot excludes Glidepath's bar, overlay, annotations, and dialogs, so the model never sees its own chrome.
+- **Own UI is excluded:** every screenshot excludes Glidepath's pill, input capsule, reply textbox, overlay, annotations, and dialogs, so the model never sees its own chrome.
 - **Bounded runs:** step limit (default 40, up to 200), image-context cap (default 3), and history cap (default 8 units) keep cost and latency in check; the loop ends cleanly with a message instead of looping forever.
 - **No persistence of screen or audio:** screenshots, photos, and audio live only in memory for the run. Only `settings.json`, `secrets.json` (0600) and background-command log files in the temp directory persist.
 
@@ -252,7 +266,7 @@ Computer-use agents usually fail at the seams: the app in front changes, a windo
 | Focused window of that app moved, resized or was replaced (> 3 pt) | Refused; the error gives the old and new frames and attaches a fresh screenshot |
 | Display disconnected, resized or rearranged | Refused; stale overlay cursor/annotations are cleared on the next capture |
 | Coordinates outside the screenshot (beyond a 2 px tolerance) | Refused instead of silently clamping to the edge |
-| Point lies under the floating bar, approval card, Settings or another visible Glidepath window | Refused; the model is told to choose an unobstructed point |
+| Point lies under Glidepath's own UI (pill, input capsule, reply textbox, approval card, Settings or another visible Glidepath window) | Refused; the model is told to choose an unobstructed point |
 | Glidepath's own approval card just closed | The guard waits up to ~1.2 s for focus to return to the target app before deciding |
 
 - **Cursor drift:** before every mouse-down and before every scroll chunk, `InputController` re-asserts the pointer at the exact target and checks where the window server says it actually is. If another utility, Remote Desktop session or display manager keeps moving it, the move is retried twice and then `InputError.pointerDrift` is returned (with a fresh screenshot) rather than letting the click land elsewhere. `scroll` without x/y is anchored at the last pointer position or the centre of the frontmost window — never wherever the system cursor happened to drift.
@@ -320,9 +334,11 @@ Sources/
     Utilities/                    JSONValue, HTTP helpers
   Glidepath/                      macOS-only executable (AppKit + SwiftUI)
     App/                          GlidepathMain (@main), AppDelegate, AppModel
-    UI/                           Theme, FloatingBarView + FloatingBarController, ProviderModelPicker,
-                                  ConfirmationDialog, SettingsView (+ Providers/Speech/Camera/General/
-                                  Permissions tabs), SettingsWindowController
+    UI/                           Theme, FloatingBarView (small pill + 372 pt input capsule),
+                                  ReplyBubbleView (separate auto-dismissing reply textbox),
+                                  FloatingBarController, ProviderModelPicker, ConfirmationDialog,
+                                  SettingsView (+ Providers/Speech/Camera/General/Permissions tabs),
+                                  SettingsWindowController
     Speech/                       AppleSpeechSession (SpeechAnalyzer/SpeechTranscriber),
                                   BatchSTTSession, VoiceController
     Agent/                        MacToolExecutor / MacToolCore (screens, input, shell, overlays, AX, camera),
@@ -346,7 +362,8 @@ Key design points:
 
 - **Provider abstraction:** `ModelProvider` streams `ModelStreamEvent`s from a normalized `[ChatMessage]` + tool definitions; each adapter translates tools, image parts, tool calls/results, and cache controls to its wire format. `AgentLoop` never knows which vendor is answering.
 - **Settings:** `settings.json` lives in `~/Library/Application Support/Glidepath/`; writes are debounced 350 ms, flushed on quit. API keys live in `secrets.json` (0600) beside it — never in `settings.json`, logs, or the Keychain.
-- **Window model:** the bar is a borderless `.nonactivatingPanel` so clicking it doesn't activate Glidepath or steal focus from your target app. It resigns key as soon as a task starts so your typing goes to the target app. Only Settings and the approval card activate Glidepath and restore the previously frontmost app on dismiss. Moving the mouse or typing never cancels a run.
+- **Window model:** the pill/capsule and the reply textbox are borderless `.nonactivatingPanel`s at status-bar level (the reply textbox is click-through), so clicking them never activates Glidepath or steals focus from your target app. The capsule takes key only while you type in it and resigns key as soon as a task starts, so your typing goes to the target app. Only Settings and the approval card activate Glidepath and restore the previously frontmost app on dismiss. Moving the mouse or typing never cancels a run.
+- **Collapsed pill vs. reply textbox:** `isBarCollapsed` switches `FloatingBarView` between the small pill and the input capsule; `startTask` collapses it, and `FloatingBarController` drives a second panel hosting `ReplyBubbleView`. Content changes reset a `replyAutoHideTask`; when a delivered answer has been on screen for its read window, the textbox hides itself and `replyDismissed` keeps it hidden until new content arrives.
 - **Tool surface:** `take_screenshot`, `move_pointer`, `click`, `drag`, `scroll`, `press_key`, `type_text`, `focus_app`, `run_command`, `check_command`, `list_apps`, `read_ui`, `annotate`, `clear_annotations`, `take_photo`, `wait`, `request_confirmation`.
 
 ---
@@ -363,7 +380,7 @@ scripts/check_linux.sh
 #      - compiles 12 type-level stub modules (AppKit, SwiftUI, Combine, AVFoundation, Speech, CoreGraphics,
 #        ScreenCaptureKit, ImageIO, ApplicationServices, Carbon, Security, UniformTypeIdentifiers)
 #      - swiftc -parse over every Glidepath and GlidepathCore source file
-#      - swiftc -typecheck over all 30 macOS target files in Swift 5 mode against the stubs
+#      - swiftc -typecheck over all 31 macOS target files in Swift 5 mode against the stubs
 #        (AppDelegate.swift is checked via a temporary copy with @objc/#selector rewritten)
 #      - swift test → 80 GlidepathCore tests passing
 ```
@@ -384,15 +401,18 @@ scripts/test_core_linux.sh
 | Symptom | Fix |
 |---|---|
 | Gatekeeper says the app is damaged or can't be opened | Right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Glidepath.app` |
+| Nothing is on screen after launch | By design: Glidepath starts hidden. Look for the paper-plane icon in the menu bar and press `⌃Space` to show the small pill |
+| I can't find the provider/model selector | It's not in the pill or capsule; use menu bar icon → **Provider & Model…**, or Settings → Providers |
+| The reply disappeared | The reply textbox auto-dismisses after the read window (1.5–4.5 s; 6 s for errors). Run again to see it; the textbox reappears on any new status, activity or answer |
 | Screen captures are black or fail | Confirm Screen Recording is on, then quit and reopen Glidepath. `permissions` status in Settings → Permissions refreshes automatically |
 | Clicks or keys don't land | Grant Accessibility; with the stable local signing identity the grant survives rebuilds. If you rebuilt with `GLIDEPATH_ADHOC=1` or switched identities, remove/re-add Glidepath in System Settings → Privacy & Security → Accessibility (or `tccutil reset Accessibility com.glidepath.app`) and grant again |
 | An app can't be found by `focus_app` | `focus_app` searches running apps and every `.app` under `/Applications`, `/System/Applications` and `~/Applications` by file name, display name, bundle ID, prefix and vendor prefix (e.g. "Pages" → Pages Creator Studio), then falls back to LaunchServices `open -a`. `list_apps` prints the installed catalog too |
 | A background command's output is empty | `check_command` with its job id shows the latest output; `stop=true` terminates it. Logs are kept in the temp directory under `GlidepathJobs/` |
 | Hotkey does nothing | Another app owns the combo. Pick another preset in Settings → General; the registration status is shown there |
-| `⌘D` doesn't toggle while idle | By design: it's only registered while listening/starting so it doesn't intercept `⌘D` in other apps |
+| `⌘D` doesn't toggle while idle | By design: it's only registered while listening/starting so it doesn't intercept `⌘D` in other apps. Use the mic/keyboard button in the capsule when idle |
 | `Refresh Models` fails | Save the API key first; check the base URL and protocol in Settings → Providers. Local servers must be running (Ollama `:11434`, LM Studio `:1234`) |
 | Model answers but never acts | The model likely lacks vision or tool-calling. Pick one ranked **Vision + tools** in the picker |
-| Apple Speech first use is slow | macOS is downloading the on-device speech model; the bar shows a download notice. Later runs are instant |
+| Apple Speech first use is slow | macOS is downloading the on-device speech model; the reply textbox shows a download notice. Later runs are instant |
 | Permissions show Granted/on in System Settings but Glidepath says not granted | The stored TCC requirement doesn't match this build (an ad-hoc rebuild or a different signing identity). `tccutil reset Accessibility com.glidepath.app` (likewise `ScreenCapture`, `Microphone`, `Camera`) and grant once more; the default `Glidepath Local Code Signing` identity then keeps grants across rebuilds |
 | `swift build` fails on macOS 26 APIs | Install Xcode 26 and `sudo xcode-select -s /Applications/Xcode.app`; check `xcrun --sdk macosx --show-sdk-version` reports 26.x |
 

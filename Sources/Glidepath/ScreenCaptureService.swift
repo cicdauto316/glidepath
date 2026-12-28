@@ -87,6 +87,22 @@ final class ScreenCaptureService {
     private static let shareableContentTTL: CFAbsoluteTime = 0.3
     private var shareableCache: ShareableContentCache?
 
+    private struct FilterCache {
+        let displayID: CGDirectDisplayID
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+        let createdAt: CFAbsoluteTime
+    }
+    private var filterCache: FilterCache?
+
+    /// Warms ScreenCaptureKit's daemon connection and shareable-content cache at launch so the first task's
+    /// screenshot takes the same ~25 ms as later ones instead of a cold ~280 ms.
+    func prewarm() async {
+        guard CGPreflightScreenCaptureAccess() else { return }
+        _ = try? await shareableContent()
+        _ = try? await captureFrame()
+    }
+
     private func shareableContent() async throws -> SCShareableContent {
         let now = CFAbsoluteTimeGetCurrent()
         if let cache = shareableCache, now - cache.fetchedAt < Self.shareableContentTTL {
@@ -115,16 +131,26 @@ final class ScreenCaptureService {
             throw ScreenCaptureError.noDisplay
         }
 
-        let ownPID = getpid()
-        let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
-        let filter = SCContentFilter(display: display, excludingWindows: ownWindows)
-
-        let configuration = SCStreamConfiguration()
-        configuration.width = display.width
-        configuration.height = display.height
-        configuration.showsCursor = false
-        configuration.captureResolution = .best
-        configuration.scalesToFit = true
+        // Reuse the filter and stream configuration across the frames of one settle burst (same display, same
+        // own-window exclusions); rebuilding them for every frame costs several milliseconds per capture.
+        let now = CFAbsoluteTimeGetCurrent()
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+        if let cached = filterCache, cached.displayID == display.displayID, now - cached.createdAt < Self.shareableContentTTL {
+            filter = cached.filter
+            configuration = cached.configuration
+        } else {
+            let ownPID = getpid()
+            let ownWindows = content.windows.filter { $0.owningApplication?.processID == ownPID }
+            filter = SCContentFilter(display: display, excludingWindows: ownWindows)
+            configuration = SCStreamConfiguration()
+            configuration.width = display.width
+            configuration.height = display.height
+            configuration.showsCursor = false
+            configuration.captureResolution = .best
+            configuration.scalesToFit = true
+            filterCache = FilterCache(displayID: display.displayID, filter: filter, configuration: configuration, createdAt: now)
+        }
 
         let cgImage: CGImage
         do {

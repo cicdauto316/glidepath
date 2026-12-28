@@ -309,7 +309,7 @@ struct ProvidersSettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Providers & Models")
                     .font(.system(size: 22, weight: .bold))
-                Text("Every provider has its own searchable model picker, Refresh Models button, and manual model ID field. The active provider and model can be switched from the floating bar too — changes apply on the very next step, even while a task is running.")
+                Text("Every provider has its own searchable model picker, Refresh Models button, and manual model ID field. The active provider and model are switched here (or from the menu bar icon’s Provider & Model…) — changes apply on the very next step, even while a task is running.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

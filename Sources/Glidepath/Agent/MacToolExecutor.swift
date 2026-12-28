@@ -38,6 +38,11 @@ final class MacToolCore {
         activeInstruction = instruction
     }
 
+    /// Warms the screenshot pipeline at launch so the first task does not pay ScreenCaptureKit's cold start.
+    func prewarm() async {
+        await capture.prewarm()
+    }
+
     // MARK: - Context capture
 
     func captureInitialContext() async throws -> TurnContext? {

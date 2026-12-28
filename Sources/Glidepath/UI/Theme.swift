@@ -2,26 +2,26 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// Glidepath's dark "glidepath lights" palette: warm amber/orange accents on smoked glass.
+/// Glidepath's light Liquid Glass palette: warm amber accents over clear, light glass with ink text.
 enum Theme {
-    static let accent = Color(red: 1.0, green: 0.56, blue: 0.22)
-    static let accentWarm = Color(red: 1.0, green: 0.77, blue: 0.32)
+    static let accent = Color(red: 0.93, green: 0.47, blue: 0.11)
+    static let accentWarm = Color(red: 1.0, green: 0.68, blue: 0.24)
     static let accentGradient = LinearGradient(
         colors: [accent, accentWarm],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
-    static let panelTint = Color(red: 0.075, green: 0.085, blue: 0.108)
-    static let cardTint = Color(red: 0.095, green: 0.108, blue: 0.136)
-    static let fieldTint = Color.white.opacity(0.07)
-    static let stroke = Color.white.opacity(0.13)
-    static let textPrimary = Color.white.opacity(0.95)
-    static let textSecondary = Color.white.opacity(0.64)
-    static let textTertiary = Color.white.opacity(0.42)
-    static let danger = Color(red: 1.0, green: 0.40, blue: 0.38)
-    static let success = Color(red: 0.36, green: 0.86, blue: 0.58)
-    static let warning = Color(red: 1.0, green: 0.78, blue: 0.34)
-    static let info = Color(red: 0.47, green: 0.73, blue: 1.0)
+    static let panelTint = Color.white.opacity(0.62)
+    static let cardTint = Color.white.opacity(0.72)
+    static let fieldTint = Color.white.opacity(0.52)
+    static let stroke = Color.black.opacity(0.08)
+    static let textPrimary = Color(red: 0.07, green: 0.08, blue: 0.11).opacity(0.92)
+    static let textSecondary = Color(red: 0.09, green: 0.11, blue: 0.15).opacity(0.62)
+    static let textTertiary = Color(red: 0.09, green: 0.11, blue: 0.15).opacity(0.42)
+    static let danger = Color(red: 0.85, green: 0.21, blue: 0.19)
+    static let success = Color(red: 0.06, green: 0.55, blue: 0.33)
+    static let warning = Color(red: 0.79, green: 0.47, blue: 0.03)
+    static let info = Color(red: 0.09, green: 0.40, blue: 0.84)
 }
 
 /// Native vibrancy behind the bar and confirmation card.

@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var barController: FloatingBarController!
     private var statusItem: NSStatusItem?
     private var settingsMenu: NSMenu?
+    private var showBarObserver: NSObjectProtocol?
+    private var toggleBarObserver: NSObjectProtocol?
 
     // MARK: - Lifecycle
 
@@ -19,6 +21,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.barController = FloatingBarController(model: model)
         buildMainMenu()
         installStatusItem()
+        // A second launch attempt posts this notification and exits; surface the existing bar instead.
+        showBarObserver = DistributedNotificationCenter.default().addObserver(
+            forName: GlidepathMain.activeShowBarNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.model?.showBar()
+            }
+        }
+        toggleBarObserver = DistributedNotificationCenter.default().addObserver(
+            forName: GlidepathMain.activeToggleBarNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.model?.toggleBar()
+            }
+        }
         // Set the launch mode before start() so continuous voice does not begin listening in typing mode.
         if ProcessInfo.processInfo.arguments.contains("--typing") {
             model.inputMode = .typing
@@ -30,6 +51,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let showBarObserver {
+            DistributedNotificationCenter.default().removeObserver(showBarObserver)
+            self.showBarObserver = nil
+        }
+        if let toggleBarObserver {
+            DistributedNotificationCenter.default().removeObserver(toggleBarObserver)
+            self.toggleBarObserver = nil
+        }
         model?.shutdown()
     }
 
@@ -56,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let image = NSImage(systemSymbolName: "paperplane.fill", accessibilityDescription: "Glidepath")
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "Glidepath — \(model.settings.hotkey.displayString) to talk"
+            button.toolTip = "Glidepath — \(model.settings.hotkey.displayString) to show or hide"
         }
 
         let menu = NSMenu()
@@ -71,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(hideItem)
 
         menu.addItem(.separator())
+
+        let modelItem = NSMenuItem(title: "Provider & Model…", action: #selector(openProviderSettings(_:)), keyEquivalent: "")
+        modelItem.target = self
+        menu.addItem(modelItem)
 
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: ",")
         settingsItem.target = self
@@ -99,6 +132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings(_ sender: Any?) {
         model?.openSettings()
+    }
+
+    @objc private func openProviderSettings(_ sender: Any?) {
+        model?.openSettings(tab: .providers)
     }
 
     @objc private func showAbout(_ sender: Any?) {
@@ -209,7 +246,7 @@ extension AppDelegate: NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === settingsMenu, let model else { return }
         if let button = statusItem?.button {
-            button.toolTip = "Glidepath — \(model.settings.hotkey.displayString) to talk"
+            button.toolTip = "Glidepath — \(model.settings.hotkey.displayString) to show or hide"
         }
         if let hideItem = menu.items.first(where: { $0.action == #selector(hideGlidepath(_:)) }) {
             hideItem.isEnabled = model.isBarVisible && !model.isRunning

@@ -308,6 +308,20 @@ public enum SettingsStoreError: Error, LocalizedError {
     }
 }
 
+/// Locations of Glidepath's per-user data files. `GLIDEPATH_DATA_DIR` overrides the directory for isolated
+/// demos, profiling and tests without touching the user's real settings, secrets or single-instance lock.
+public enum GlidepathPaths {
+    public static func dataDirectory() -> URL {
+        if let override = ProcessInfo.processInfo.environment["GLIDEPATH_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        return base.appendingPathComponent("Glidepath", isDirectory: true)
+    }
+}
+
 /// JSON-backed settings persistence. API keys are never stored here — only non-secret configuration.
 public final class SettingsStore: @unchecked Sendable {
     public let fileURL: URL
@@ -317,9 +331,7 @@ public final class SettingsStore: @unchecked Sendable {
     }
 
     public static func defaultFileURL() -> URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("Glidepath", isDirectory: true).appendingPathComponent("settings.json")
+        GlidepathPaths.dataDirectory().appendingPathComponent("settings.json")
     }
 
     public func load() -> AppSettings {
