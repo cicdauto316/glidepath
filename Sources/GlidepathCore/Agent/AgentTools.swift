@@ -9,6 +9,8 @@ public enum AgentToolName {
     public static let pressKey = "press_key"
     public static let typeText = "type_text"
     public static let focusApp = "focus_app"
+    public static let runCommand = "run_command"
+    public static let checkCommand = "check_command"
     public static let listApps = "list_apps"
     public static let readUI = "read_ui"
     public static let annotate = "annotate"
@@ -88,10 +90,27 @@ public enum AgentToolCatalog {
         ),
         ToolDefinition(
             name: AgentToolName.focusApp,
-            description: "Bring an application to the foreground. Accepts a running app's name (e.g. \"Safari\", \"Notes\") or bundle identifier. If not running, attempts to launch it by name. Retries activation and reports an error if the app did not actually reach the front, so check the attached screenshot.",
+            description: "Bring an application to the foreground, launching it if needed. Accepts an app's name, a partial name (e.g. \"Chrome\" → Google Chrome, \"Pages\" → Pages Creator Studio), or a bundle identifier (e.g. \"com.apple.Pages\"). Searches running apps and all installed apps under /Applications and /System/Applications. Reports an error if the app did not actually reach the front, so check the attached screenshot.",
             parameters: JSONSchema.object(properties: [
                 "app": JSONSchema.string(description: "Application name or bundle identifier."),
             ], required: ["app"])
+        ),
+        ToolDefinition(
+            name: AgentToolName.runCommand,
+            description: "Run a shell command with zsh and return its exit code, stdout and stderr. Much faster and more reliable than clicking for tasks a shell does well: opening or launching apps (open -a \"Google Chrome\"), opening a URL (open \"https://example.com\"), listing files, git, checking running processes, reading defaults, etc. The command runs non-interactively and cannot show GUI dialogs; a foreground command waits (with a timeout) and gets a fresh screenshot afterward. Set background=true for servers, long-running jobs or anything that should keep running while you continue; it returns a job id immediately and you can read its output or stop it with check_command. Prefer focus_app to switch to an app that is already open. Never use sudo or destructive commands without user confirmation.",
+            parameters: JSONSchema.object(properties: [
+                "command": JSONSchema.string(description: "Shell command to run with zsh -lc."),
+                "timeout_ms": JSONSchema.integer(description: "Optional timeout in milliseconds for foreground commands, 500-60000. Default 15000.", minimum: 500, maximum: 60000),
+                "background": JSONSchema.boolean(description: "Run detached and return a job id immediately. Default false.", default: false),
+            ], required: ["command"])
+        ),
+        ToolDefinition(
+            name: AgentToolName.checkCommand,
+            description: "Check a background shell command started with run_command(background=true), or list all background commands. Returns whether it is still running, its exit code once finished, and the latest output. Set stop=true to terminate a running command.",
+            parameters: JSONSchema.object(properties: [
+                "id": JSONSchema.string(description: "Job id returned by run_command. Omit to list all background jobs."),
+                "stop": JSONSchema.boolean(description: "Terminate the job instead of only checking it.", default: false),
+            ])
         ),
         ToolDefinition(
             name: AgentToolName.listApps,

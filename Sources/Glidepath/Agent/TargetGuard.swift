@@ -58,15 +58,20 @@ enum TargetGuardError: LocalizedError, Equatable {
 /// Live environment probes for the target guard. Main-actor confined because AppKit and AX queries are.
 @MainActor
 enum TargetEnvironment {
-    static func currentFrontmost() -> FrontmostWindowInfo? {
+    /// Reads the frontmost app on the main actor, then queries its focused window off the main actor so a
+    /// busy or unresponsive app can never freeze the UI or delay a screenshot.
+    static func currentFrontmost() async -> FrontmostWindowInfo? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         let pid = app.processIdentifier
         let name = app.localizedName ?? app.bundleIdentifier ?? "Unknown app"
-        let window = AccessibilityReader.focusedWindowSummary(forPID: pid)
+        let bundleID = app.bundleIdentifier
+        let window = await Task.detached(priority: .userInitiated) {
+            AccessibilityReader.focusedWindowSummary(forPID: pid)
+        }.value
         return FrontmostWindowInfo(
             pid: pid,
             appName: name,
-            bundleID: app.bundleIdentifier,
+            bundleID: bundleID,
             windowFrame: window?.frame,
             windowTitle: window?.title
         )

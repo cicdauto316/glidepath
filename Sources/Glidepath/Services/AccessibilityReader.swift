@@ -24,16 +24,22 @@ struct FocusedWindowSummary: Equatable, Sendable {
 }
 
 /// Reads a compact, model-friendly description of the frontmost app's accessibility tree.
-@MainActor
+/// `AXUIElement` is thread-safe, so the queries are `nonisolated` and can run off the main actor.
 enum AccessibilityReader {
     private static let maxVisited = 1600
     private static let maxDepth = 8
 
     /// Lightweight query for the target-state guard. Returns nil when Accessibility is not trusted, the app
     /// exposes no window, or the window has no describable frame/title.
+    /// Per-call AX messaging timeout. The system default is several seconds, so a busy or hung app (a
+    /// launching browser, a video call) can stall the main actor for seconds per attribute. Failing fast lets
+    /// the target guard and capture loop move on instead of freezing the whole app.
+    private static let quickTimeout: Float = 0.3
+
     static func focusedWindowSummary(forPID pid: pid_t) -> FocusedWindowSummary? {
         guard AXIsProcessTrusted() else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, quickTimeout)
         var window: AXUIElement?
         if let focused = attribute(appElement, kAXFocusedWindowAttribute) {
             window = (focused as! AXUIElement)
@@ -41,6 +47,7 @@ enum AccessibilityReader {
             window = (main as! AXUIElement)
         }
         guard let window else { return nil }
+        AXUIElementSetMessagingTimeout(window, quickTimeout)
         let summary = FocusedWindowSummary(frame: frame(of: window), title: string(window, kAXTitleAttribute))
         return summary.frame == nil && summary.title == nil ? nil : summary
     }
@@ -52,6 +59,7 @@ enum AccessibilityReader {
         }
         let limit = min(150, max(10, maxElements))
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, 0.5)
 
         // Prefer the focused window, then the main window, then the app element itself (for menu bar / no-window apps).
         var roots: [AXUIElement] = []

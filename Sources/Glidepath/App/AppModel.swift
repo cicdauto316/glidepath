@@ -179,7 +179,6 @@ final class AppModel: ObservableObject {
     let overlay = OverlayController()
     let camera = CameraCaptureService()
     let hotkeyManager = HotkeyManager()
-    let physicalMonitor = PhysicalInputMonitor()
     let registry = ProviderRegistry()
 
     private(set) lazy var input: InputController = InputController(
@@ -206,6 +205,9 @@ final class AppModel: ObservableObject {
     private var streamFlushTask: Task<Void, Never>?
     private var streamBuffer = ""
     private var pendingLatencyFlush = false
+    /// Opt-in timing trace (`GLIDEPATH_TRACE=1`) written to stderr for latency profiling.
+    private let traceEnabled = ProcessInfo.processInfo.environment["GLIDEPATH_TRACE"] == "1"
+    private var traceStart: UInt64 = 0
     private var confirmationContinuation: CheckedContinuation<ConfirmationDecision, Never>?
     private var toolItemIDs: [String: UUID] = [:]
     private var saveTask: Task<Void, Never>?
@@ -278,12 +280,6 @@ final class AppModel: ObservableObject {
     }
 
     private func configureBindings() {
-        input.onSyntheticEvent = { [weak self] in
-            self?.physicalMonitor.noteSyntheticEvent()
-        }
-        physicalMonitor.setHandler { [weak self] in
-            self?.handlePhysicalTakeover()
-        }
         hotkeyManager.onMainHotkey = { [weak self] in
             self?.handleMainHotkey()
         }
@@ -350,7 +346,6 @@ final class AppModel: ObservableObject {
         }
         pendingConfirmation = nil
         runTask?.cancel()
-        physicalMonitor.stop()
         overlay.clearAll()
         camera.releaseWarmSession()
         hotkeyManager.uninstall()
@@ -478,7 +473,7 @@ final class AppModel: ObservableObject {
         fresh.camera = settings.camera
         fresh.hotkey = settings.hotkey
         settings = fresh
-        setStatus("Action settings reset to defaults. API keys were kept in Keychain.", error: false)
+        setStatus("Action settings reset to defaults. Saved API keys were kept.", error: false)
     }
 
     private func applyHotkey() {
@@ -589,7 +584,7 @@ final class AppModel: ObservableObject {
         settings.selectedModels[id] = nil
         fetchedModels[id] = nil
         modelFetchStates[id] = nil
-        KeychainStore.delete(account: Self.providerKeyAccount(id))
+        SecretStore.delete(account: Self.providerKeyAccount(id))
         if settings.selectedProviderID == id {
             settings.selectedProviderID = settings.providers.first?.id ?? ProviderPresetCatalog.kiloID
         }
@@ -649,13 +644,13 @@ final class AppModel: ObservableObject {
         modelFetchStates[providerID] ?? .idle
     }
 
-    // MARK: - Keychain
+    // MARK: - API keys
 
     private static func providerKeyAccount(_ providerID: String) -> String { "provider.\(providerID)" }
     private static func sttKeyAccount(_ providerID: String) -> String { "stt.\(providerID)" }
 
     func apiKey(forProviderID id: String) -> String {
-        KeychainStore.read(account: Self.providerKeyAccount(id))
+        SecretStore.read(account: Self.providerKeyAccount(id))
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -672,11 +667,11 @@ final class AppModel: ObservableObject {
     func saveAPIKey(_ key: String, providerID: String) -> String? {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            KeychainStore.delete(account: Self.providerKeyAccount(providerID))
+            SecretStore.delete(account: Self.providerKeyAccount(providerID))
             return nil
         }
         do {
-            try KeychainStore.write(trimmed, account: Self.providerKeyAccount(providerID))
+            try SecretStore.write(trimmed, account: Self.providerKeyAccount(providerID))
             return nil
         } catch {
             return error.localizedDescription
@@ -684,11 +679,11 @@ final class AppModel: ObservableObject {
     }
 
     func removeAPIKey(providerID: String) {
-        KeychainStore.delete(account: Self.providerKeyAccount(providerID))
+        SecretStore.delete(account: Self.providerKeyAccount(providerID))
     }
 
     func sttAPIKey(forProviderID id: String) -> String {
-        KeychainStore.read(account: Self.sttKeyAccount(id))
+        SecretStore.read(account: Self.sttKeyAccount(id))
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -700,11 +695,11 @@ final class AppModel: ObservableObject {
     func saveSTTAPIKey(_ key: String, providerID: String) -> String? {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            KeychainStore.delete(account: Self.sttKeyAccount(providerID))
+            SecretStore.delete(account: Self.sttKeyAccount(providerID))
             return nil
         }
         do {
-            try KeychainStore.write(trimmed, account: Self.sttKeyAccount(providerID))
+            try SecretStore.write(trimmed, account: Self.sttKeyAccount(providerID))
             if providerID == settings.stt.providerID { handleSTTCredentialChange() }
             return nil
         } catch {
@@ -713,7 +708,7 @@ final class AppModel: ObservableObject {
     }
 
     func removeSTTAPIKey(providerID: String) {
-        KeychainStore.delete(account: Self.sttKeyAccount(providerID))
+        SecretStore.delete(account: Self.sttKeyAccount(providerID))
         if providerID == settings.stt.providerID { handleSTTCredentialChange() }
     }
 
@@ -755,9 +750,6 @@ final class AppModel: ObservableObject {
         permissions = snapshot
         if changed {
             hotkeyManager.refreshEscapeTap()
-            if isRunning {
-                physicalMonitor.restart()
-            }
             // If mic access was just granted in System Settings after a mic-denied block, resume hands-free.
             if previousMicrophone != .granted, snapshot.microphone == .granted, isHandsFreeBlocked {
                 isHandsFreeBlocked = false
@@ -1190,13 +1182,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func handlePhysicalTakeover() {
-        guard isRunning, pendingConfirmation == nil else { return }
-        overlay.clearAll()
-        setStatus("Stopped because you took over the mouse or keyboard.", error: false)
-        stopTask()
-    }
-
     // MARK: - Running tasks
 
     func submitTypedInstruction() {
@@ -1230,10 +1215,11 @@ final class AppModel: ObservableObject {
         statusLine = "Starting…"
         isRunning = true
         toolCore.setInstruction(text)
+        traceStart = DispatchTime.now().uptimeNanoseconds
+        trace("task start: \(text)")
         latency.beginRun(providerName: activeProvider?.name ?? "", model: activeModel)
         publishLatency()
         if settings.showLatencyHUD { isBarVisible = true }
-        physicalMonitor.start()
         refreshPermissions()
 
         let config = AgentLoopConfiguration(settings: settings)
@@ -1290,9 +1276,9 @@ final class AppModel: ObservableObject {
     }
 
     private func finishRun(_ result: AgentRunResult) {
+        trace("finishRun status=\(result.status) steps=\(result.steps)")
         runTask = nil
         isRunning = false
-        physicalMonitor.stop()
         overlay.hideCursor()
         if !settings.camera.keepWarm {
             camera.releaseWarmSession()
@@ -1389,12 +1375,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func trace(_ message: @autoclosure () -> String) {
+        guard traceEnabled else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let elapsed = traceStart == 0 ? 0.0 : Double(now &- traceStart) / 1_000_000
+        let line = String(format: "[glidepath %7.1f ms] %@\n", elapsed, message())
+        FileHandle.standardError.write(Data(line.utf8))
+    }
+
     private func handle(_ event: AgentEvent) {
         switch event {
         case .runStarted:
+            trace("runStarted")
             statusLine = "Starting…"
 
         case .stepStarted(let step, let providerName, let model):
+            trace("step \(step) started (\(providerName) / \(model))")
             resetPendingStream()
             statusLine = "Step \(step) · \(providerName) · \(model)"
             latency.beginStep(step: step, providerName: providerName, model: model)
@@ -1402,6 +1398,7 @@ final class AppModel: ObservableObject {
 
         case .assistantTextDelta(let delta):
             let firstToken = latency.noteTextDelta()
+            if firstToken { trace("first token") }
             streamBuffer += delta
             if firstToken || streamedText.isEmpty {
                 publishStreamNow()
@@ -1411,6 +1408,7 @@ final class AppModel: ObservableObject {
             }
 
         case .assistantMessage(let text, let toolCalls):
+            trace("assistantMessage (\(text.count) chars, \(toolCalls.count) tool calls)")
             resetPendingStream()
             latency.endStep()
             publishLatency()
@@ -1426,6 +1424,7 @@ final class AppModel: ObservableObject {
             }
 
         case .toolExecutionStarted(let call):
+            trace("tool \(call.name) started \(call.arguments.prefix(120))")
             latency.beginTool()
             let id = UUID()
             toolItemIDs[call.id] = id
@@ -1438,6 +1437,7 @@ final class AppModel: ObservableObject {
             ))
 
         case .toolExecutionFinished(let call, let result):
+            trace("tool \(call.name) finished (isError=\(result.isError), images=\(result.images.count))")
             latency.endTool()
             publishLatency()
             let detail = ToolCallSummary.shortResult(result)
@@ -1485,10 +1485,14 @@ final class AppModel: ObservableObject {
                 isError: false
             ))
 
-        case .contextAttached:
-            break
+        case .contextAttached(let attached):
+            let dims = attached.images.first.flatMap { image in
+                image.width.flatMap { w in image.height.map { "\(w)x\($0)" } }
+            } ?? "-"
+            trace("contextAttached (\(attached.images.count) images, \(dims))")
 
         case .completed(let text):
+            trace("completed")
             resetPendingStream()
             finalText = text
             streamedText = ""
@@ -1497,6 +1501,7 @@ final class AppModel: ObservableObject {
             statusLine = "Done"
 
         case .cancelled:
+            trace("cancelled")
             resetPendingStream()
             streamedText = ""
             latency.finish()
@@ -1504,6 +1509,7 @@ final class AppModel: ObservableObject {
             statusLine = "Stopped"
 
         case .failed(let message):
+            trace("failed: \(message)")
             resetPendingStream()
             streamedText = ""
             latency.finish()

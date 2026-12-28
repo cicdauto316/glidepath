@@ -6,7 +6,13 @@
 
 Glidepath is an independent, original app in the spirit of OpenAI's Skydive interaction model. It is **not affiliated with, endorsed by, or shipped by OpenAI**, uses no OpenAI assets or trademarks, and is not an Electron wrapper: it is Swift, SwiftUI, and AppKit compiled straight to a `.app`.
 
-> **Build status:** `GlidepathCore`'s 80 unit tests pass in Linux Docker, and all 30 macOS source files type-check against the Linux stubs (14 stub modules, including `AudioToolbox` and `CoreAudio`). The latest source — including input-only Audio Queue microphone capture with automatic retry, the Google Gemini Transcribe Live provider and continuous hands-free voice — **compiled with 0 errors, was signed with the stable local `Glidepath Local Code Signing` identity, packaged into a DMG, installed to `/Applications` and launched on a real Apple Silicon Mac** (macOS 27.2.1, Swift 6.4.2, arm64, Command Line Tools only; `scripts/build_mac_app.sh` auto-selected the installed macOS 26.5 SDK because SDK 27's SwiftUI needs Xcode's `SwiftUIMacros` plugin). `dist/Glidepath-0.1.0.dmg` (sha256 `a6d25b555d877e425c4bac8b46e2cb0ef5e0a5e6377a9753b0da9d92a1158974`) mounts, verifies, installs and launches, and the app stays running. The microphone path was verified in real use on the Mac after granting access (listening worked; no Core Audio failures or crash reports appeared in the logs). The earlier ad-hoc build's TCC rows were reset once when switching to the stable identity; the new build needs one-time re-granting of permissions (future rebuilds keep them). What still needs a human at the Mac: the one-time permission grants, webcam, model keys, the continuous-voice checks and the rest of the interactive behavior checklist in [docs/QA_CHECKLIST.md](docs/QA_CHECKLIST.md).
+<p align="center">
+  <img src="docs/images/floating-bar.png" width="760" alt="Glidepath's floating control bar in Listening mode, showing the provider/model chip, Voice toggle and hands-free speech status">
+</p>
+
+<p align="center"><em>The floating control bar — hands-free voice listening. Collapse it to a corner pill (<img src="docs/images/floating-bar-collapsed.png" width="74" alt="collapsed pill">) when you want it out of the way.</em></p>
+
+> **Build status:** `GlidepathCore`'s **80 unit tests pass (80/80)** on macOS 27.2.1 with Swift 6.4.2 / SDK 26.5, and the release app builds cleanly, signs with the stable local `Glidepath Local Code Signing` identity, and packages into `dist/Glidepath-0.1.0.dmg` (sha256 `73cd0ccd5d6076cdd14325ec4d86dc7f26d33f9d8d0c5010122d8b0c5bad4ca2`). The signed DMG is attached to the [GitHub release](https://github.com/cicdauto316/glidepath/releases/latest). The speed pass was verified on a real Apple Silicon Mac with timing traces of app focus, screen capture, key lookup and model requests.
 
 ---
 
@@ -21,10 +27,11 @@ Glidepath is an independent, original app in the spirit of OpenAI's Skydive inte
   - Switches apply on the **very next model call**, even in the middle of a running task — the agent loop resolves the active provider/model before every step.
 - **Bring your own model.** Kilo Gateway (default), OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, xAI, DeepSeek, Ollama, LM Studio, and fully custom endpoints speaking OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
 - **Seven speech-to-text options + free on-device fallback.** Deepgram (Flux / Nova-3), Google Gemini Transcribe Live (free tier), ElevenLabs Scribe v3 Live (speech-to-text only), AssemblyAI Realtime, OpenAI Realtime transcription, Groq Whisper, custom OpenAI-compatible transcription, and Apple's on-device `SpeechAnalyzer`/`SpeechTranscriber` (macOS 26, no key, no network).
-- **Real computer use.** Continuous screen vision via ScreenCaptureKit, its own animated cursor and annotations, synthetic clicks/drags/scroll/keys/typing, accessibility-tree reading (`read_ui`), app focusing, and a privacy-gated webcam `take_photo` tool.
-- **You stay in control.** Touching the physical mouse or keyboard cancels the run immediately. Sensitive actions (deleting, sending, buying, permissions, terminals…) need per-action approval in a focused confirmation card: **Return** approves, **Esc** denies, or stop the task.
+- **Real computer use, the fast way.** Continuous screen vision via ScreenCaptureKit, its own animated cursor and annotations, synthetic clicks/drags/scroll/keys/typing, accessibility-tree reading (`read_ui`), reliable app focusing/launching, and a privacy-gated webcam `take_photo` tool.
+- **Shell & Shortcuts for maximum speed.** `run_command` runs any zsh command (foreground, or detached with `background=true` and polled/stopped via `check_command`) — `open -a "Google Chrome"`, `open https://…`, `shortcuts run "Name"`, `mdfind`, `git`, `defaults` — so Glidepath uses the terminal instead of clicking through the UI whenever that is faster. Keyboard shortcuts are preferred over menus, and `focus_app` opens or switches to any installed app by name, partial name or bundle ID (e.g. "Pages" → Pages Creator Studio).
+- **You stay in control.** Stop whenever you like with the **Stop** button, `Esc Esc`, or the hotkey. Moving the mouse or typing on the keyboard does *not* abort the run — you can watch, point, or work alongside Glidepath. Sensitive actions (deleting, sending, buying, permissions, dangerous shell commands…) need per-action approval in a focused confirmation card: **Return** approves, **Esc** denies, or stop the task.
 - **Resilient to a moving screen.** Every click, drag, scroll, key press and text entry is validated against the world the model's screenshot was taken from: if the frontmost app changed, the focused window moved or resized, the display configuration changed, the point is under Glidepath's own floating bar, or the cursor is being warped away, the action is refused with a clear reason and a fresh screenshot instead of landing in the wrong place. See [Resilience](#resilience-target-changes-cursor-drift-and-loops).
-- **Tuned for speed, honest about physics.** Native app, latest-frame capture, streamed tool execution, screen-settle detection, prompt caching, optional eager start from stable partial transcripts, and a latency HUD. See [Honest speed expectations](#honest-speed-expectations).
+- **Tuned for speed, honest about physics.** Native app, latest-frame capture, shared keep-alive model connections, a direct JSON request encoder, cached image encodings, downscaled screenshots with exact click mapping, LaunchServices app activation, non-blocking key storage, streamed tool execution, screen-settle detection, prompt caching, optional eager start from stable partial transcripts, and a latency HUD. See [Speed](#speed).
 
 ---
 
@@ -76,7 +83,7 @@ What `build_mac_app.sh` does:
 
 ### Installing from the DMG
 
-Open `dist/Glidepath-0.1.0.dmg`, drag **Glidepath** to **Applications**, eject, then either right-click Glidepath → **Open** → **Open**, or clear the quarantine flag:
+Download the latest signed DMG from [GitHub Releases](https://github.com/cicdauto316/glidepath/releases/latest) (`Glidepath-0.1.0.dmg` + `.sha256`), or build it locally (`dist/Glidepath-0.1.0.dmg`). Open it, drag **Glidepath** to **Applications**, eject, then either right-click Glidepath → **Open** → **Open**, or clear the quarantine flag:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/Glidepath.app
@@ -95,7 +102,7 @@ Open the bar's gear button (or menu bar icon → **Settings…**, `⌘,`) → **
 
 | Permission | Why | Trigger |
 |---|---|---|
-| **Accessibility** | Post synthetic clicks/drags/keys, read the accessibility tree (`read_ui`), detect physical takeover, Esc Esc | **Grant Access** |
+| **Accessibility** | Post synthetic clicks/drags/keys, read the accessibility tree (`read_ui`), run the `Esc Esc` stop gesture | **Grant Access** |
 | **Screen Recording** | Capture the active display so the model can see the screen | **Grant Access** (usually needs quitting and reopening Glidepath afterwards) |
 | **Microphone** | Voice input for the chosen speech recognizer | First time you start listening, or **Request Access** |
 | **Camera** | Only for `take_photo` when your instruction explicitly asks for a webcam photo, or the test button | First photo/test, or **Request Access** |
@@ -112,7 +119,7 @@ Open the bar's gear button (or menu bar icon → **Settings…**, `⌘,`) → **
 - **One-shot voice:** turn off **Continuous voice** in Settings → Speech to get press-to-talk behavior: click **Talk** or press the hotkey, speak, pause, and the session stops after sending the transcript.
 - **Eager start:** with **eager start** on streaming providers, a stable partial transcript starts the task early; the final transcript is matched against it so nothing is sent twice, and in continuous mode the session stays open.
 - **Typing:** switch with `⌘D`, type, press **Return**.
-- **Stop:** **Stop** button, `Esc Esc`, or the main hotkey while running. `Esc Esc` while listening also mutes hands-free. Physically moving the mouse or typing on the keyboard during a run cancels it and hands control straight back to you.
+- **Stop:** **Stop** button, `Esc Esc`, or the main hotkey while running. `Esc Esc` while listening also mutes hands-free. Moving the mouse or typing on the keyboard never cancels a run — you can watch or point at the screen while Glidepath works.
 - **Activity & response:** the response card streams the model's text, lists every tool call with a plain-English summary and result, shows an image-attachment note when a screenshot/photo joins the conversation, and auto-scrolls. **Clear** resets it. Screenshot pixels are not rendered in the card — only the activity notes.
 - **Latency HUD:** enable in Settings → General to see first-token, step, tool, and total timings measured on this Mac.
 - **Model chip:** shows the active provider and model. Click it to switch provider/model on the fly; see [Switching providers and models](#switching-providers-and-models).
@@ -166,7 +173,7 @@ Custom providers add: display name, protocol picker, base URL, optional endpoint
 
 ### API keys
 
-Keys are saved only when you press **Save Key** and are stored solely in the macOS Keychain (service `com.glidepath.app`, accounts `provider.<id>` and `stt.<id>`). They are never written to `settings.json`, logs, or the activity feed. **Remove** deletes them from the Keychain.
+Keys are saved only when you press **Save Key** and live in a private per-user file, `~/Library/Application Support/Glidepath/secrets.json`, with POSIX permissions `0600` inside a `0700` folder (accounts `provider.<id>` and `stt.<id>`). They are never written to `settings.json`, logs, or the activity feed, and **Glidepath never touches the macOS Keychain** — locally signed builds have no Team ID, so Keychain items get pinned to each binary's cdhash and pop an approval dialog after every rebuild (which used to block launch and the first model request for seconds). A private file survives rebuilds with zero prompts and reads in microseconds. **Remove** deletes the saved key.
 
 ---
 
@@ -220,14 +227,14 @@ The camera is off by default and private by design:
 
 ---
 
-## Safety & takeover
+## Safety & control
 
-- **Physical takeover:** `PhysicalInputMonitor` watches for real mouse movement/clicks and key presses during a run (ignoring Glidepath's own synthetic events and single Esc presses). Any physical input cancels the task immediately, clears annotations, hides the cursor, and tells you why.
-- **Per-action confirmation:** the system prompt instructs the model to call `request_confirmation` before destructive, irreversible, financial, account, permission, or system-level actions (and for sensitive shortcuts like `⌘Q`, terminal commands, form submissions). The approval card shows the request summary, reason, and optional details: **Approve** (Return), **Deny** (Esc), or **Stop task**. Approve applies to that single action only.
-- **Hard blocks:** a safety policy in `GlidepathCore` enforces confirmation/denial for dangerous key combinations and commands even if the model doesn't ask.
+- **Stop only when you say so:** moving the mouse, dragging, scrolling or typing on the keyboard does **not** interrupt a running task. Stop explicitly with the **Stop** button, `Esc Esc`, or the main hotkey; Glidepath clears its annotations and hides its cursor when stopped.
+- **Per-action confirmation:** the system prompt instructs the model to call `request_confirmation` before destructive, irreversible, financial, account, permission, or system-level actions (and for sensitive shortcuts like `⌘Q`, destructive terminal commands, form submissions). The approval card shows the request summary, reason, and optional details: **Approve** (Return), **Deny** (Esc), or **Stop task**. Approve applies to that single action only.
+- **Hard blocks:** a safety policy in `GlidepathCore` enforces confirmation for dangerous key combinations and for privileged or destructive shell commands (`sudo`, `rm -rf`, `diskutil erase`, `shutdown`, `killall`, `curl | sh`, `git push --force`, …) even if the model doesn't ask.
 - **Own UI is excluded:** every screenshot excludes Glidepath's bar, overlay, annotations, and dialogs, so the model never sees its own chrome.
 - **Bounded runs:** step limit (default 40, up to 200), image-context cap (default 3), and history cap (default 8 units) keep cost and latency in check; the loop ends cleanly with a message instead of looping forever.
-- **No persistence of screen or audio:** screenshots, photos, and audio live only in memory for the run. Only `settings.json` and Keychain items persist.
+- **No persistence of screen or audio:** screenshots, photos, and audio live only in memory for the run. Only `settings.json`, `secrets.json` (0600) and background-command log files in the temp directory persist.
 
 ---
 
@@ -247,26 +254,44 @@ Computer-use agents usually fail at the seams: the app in front changes, a windo
 | Glidepath's own approval card just closed | The guard waits up to ~1.2 s for focus to return to the target app before deciding |
 
 - **Cursor drift:** before every mouse-down and before every scroll chunk, `InputController` re-asserts the pointer at the exact target and checks where the window server says it actually is. If another utility, Remote Desktop session or display manager keeps moving it, the move is retried twice and then `InputError.pointerDrift` is returned (with a fresh screenshot) rather than letting the click land elsewhere. `scroll` without x/y is anchored at the last pointer position or the centre of the frontmost window — never wherever the system cursor happened to drift.
-- **Focus by verification:** `focus_app` unhides, activates and retries up to three times, then checks that the app is genuinely frontmost. If it never comes to the front (still launching, startup dialog, blocked), the tool fails with an explanation instead of claiming success. App switches that happen mid-screenshot are detected and the frame is retaken so the screenshot and target snapshot agree.
+- **Focus by verification:** `focus_app` matches running apps and every installed app (file name, `Info.plist` display name, bundle ID, prefixes, substrings, vendor prefixes like "Apple Pages", compact bundle IDs like "VS Code" → `com.microsoft.vscode`), launches it if needed and brings it to the front through LaunchServices (`openApplication(at: activates: true, createsNewApplicationInstance: false)`, falling back to `open -a`). On macOS 14+ `NSRunningApplication.activate(options:)` is cooperative and is silently ignored from a background menu-bar app — it returned `true` while nothing happened, which cost ~2.8 s of failed retries plus extra model round trips. LaunchServices activation reaches the front in **~16 ms** for a running app and ~0.6 s for a cold Pages launch. `focus_app` still verifies the app is genuinely frontmost and retries up to three times before reporting an error. App switches that happen mid-screenshot are detected and the frame is retaken so the screenshot and target snapshot agree.
+- **Shell commands:** `run_command` runs a zsh command off the main thread with a timeout, returning the exit code plus stdout/stderr, and attaches a fresh screenshot afterwards. `background=true` starts it detached with output captured to a temp log and returns a job id immediately; `check_command` reports status/output or stops it. `list_apps` lists both running and installed applications so the model knows what is available.
 - **Settle detection:** after each screen-changing action, Glidepath keeps capturing frames until two consecutive frames match below the menu bar (the ticking clock rows are excluded), for up to three frames. Late-opening menus, popovers, sheets and finishing animations make it into the next screenshot instead of being one model step behind.
 - **One screen-changing action per reply:** if the model emits several tool calls in one turn, calls after the first one that changes the screen are not executed; each gets an explanatory error result and a fresh screenshot is attached. Read-only calls (`take_screenshot`, `read_ui`, `list_apps`, `annotate`, `clear_annotations`) can still be grouped before the action.
 - **Repeated-failure breaker:** the same call (normalized name + arguments) failing twice is blocked from running again; the model gets its last error plus advice and a fresh screenshot. A successful screen-changing action clears the slate. Two blocked retries in a row stop the run with a clear message instead of spinning until the step limit.
-- **Paste settle:** text insertion waits 320 ms after ⌘V before restoring the previous clipboard, so slow apps finish reading the pasteboard.
+- **Paste settle:** text insertion waits `pasteboardRestoreMs` after ⌘V before restoring the previous clipboard (Fast 140 ms, Balanced 220 ms, Deliberate 320 ms), so slow apps finish reading the pasteboard.
 
-## Honest speed expectations
+## Speed
 
-Skydive-style speed with a third-party API is a sequence of screenshot → HTTP request → model tokens → tool execution → settle → next screenshot. OpenAI's own realtime computer-use loop is a private, co-located streaming system; **no third-party client can match that latency profile**, and anyone claiming otherwise is selling something. What Glidepath does to be as fast as the model allows:
+Glidepath's local path from "action done" to "next screenshot ready for the model" is now tens of milliseconds, and the request path was cut several-fold. Measured on the Apple Silicon test Mac (release build, macOS 27.2.1):
 
-- Native Swift/AppKit/SwiftUI — no browser runtime, no Electron.
-- ScreenCaptureKit grabs the latest frame on demand right before each model request, not a stale periodic screenshot.
-- Tool calls stream and execute as soon as each call finishes generating; screenshots are taken right after the screen settles.
-- Settle detection after actions (configurable by **Action Speed**) avoids racing animations; **Fast** mode is the default (45 ms cursor glide, tiny click dwell, paste for nearly any typed text, 30 ms settle). **Deliberate** adds generous delays for VNC/remote desktops.
-- Prompt caching: providers that support prompt caching get stable, cache-friendly prefixes (Anthropic cache control, OpenAI automatic caching, Gemini/OpenRouter caching where supported).
-- Eager start on speech lets the run begin before the transcript is finalized.
-- Continuous voice removes press-to-talk between turns: one session stays open, auto-rearms after each task, and speech while working interrupts and redirects the task through the same fast model loop. It cannot replicate Skydive's realtime audio-visual loop, but it mirrors the continuous hands-free interaction with third-party providers and free speech tiers.
-- The optional latency HUD reports measured first-token, per-step, tool, and total times so you can see exactly where time goes.
+| Operation | Before | After |
+|---|---|---|
+| Focus an already-running app (e.g. Chrome) | `activate()` silently ignored on macOS 14+ → ~2.8 s of failed retries, then the model retried | LaunchServices reopen activates in **~16 ms** (0.3 ms to frontmost) |
+| Cold-launch an app (Pages Creator Studio) | — | **617 ms** to frontmost |
+| Provider API key lookup | **7.3 s** blocked on a Keychain approval dialog (main thread) | **< 1 ms** from a private `0600` file, no dialog ever |
+| OpenAI-compatible request encoding, 3 screenshots ×10 | 29.7 ms | **7.1 ms** |
+| Anthropic request encoding ×10 | 28.8 ms | **7.9 ms** |
+| Five sequential SSE requests | 5 separate TCP/TLS connections | **1 reused keep-alive connection** |
+| Screenshot payload (Fast: 1728×1117 → 1280×827) | ~475 KB / image | **~298 KB / image** (~37% fewer vision tokens, ~40% less upload) |
+| Capture + settle after an action | 30 ms settle + 2–3 full frames (~200 ms) | ~120 ms typical; cached shareable content, zero-copy signature, no hash on the last frame |
+| Input timings (Fast) | 55 ms multi-click, 14 ms key dwell, 320 ms paste restore, 18 ms per scroll chunk incl. trailing | 40 ms multi-click, 8 ms key dwell, 140 ms paste restore, 8 ms between chunks, no trailing pause |
+| Streamed UI updates | SwiftUI re-render on every token | coalesced to 20 Hz; first token published immediately |
+| AX probes for the frontmost window | system timeout (seconds) on the main thread when an app is busy | 0.3 s cap, off the main actor, overlapped with capture |
 
-Your real-world latency is dominated by the model provider and model you select. Local models on Ollama/LM Studio can be private and cheap but usually much slower per step; Groq is fast but only for the models it hosts; frontier models via Kilo/OpenAI/Anthropic/Gemini are typically the most reliable at vision + tool calling.
+What makes it fast:
+
+- **Shared keep-alive SSE session.** Every streaming model request reuses one delegate-backed `URLSession` routed by task identifier, keeping HTTP/1.1 keep-alive and HTTP/2/3 connections warm across agent steps instead of paying a fresh TCP + TLS handshake per step.
+- **Direct JSON request encoder.** Provider request bodies (multi-megabyte vision payloads) are written straight to UTF-8 bytes instead of going through `JSONEncoder`'s boxed containers — ~4× faster. Each SSE event is parsed once and reused for error detection and chunk parsing; streamed fragments are buffered in place; `ImageAttachment` caches its base64/data-URL across steps.
+- **Screenshot sizing with exact geometry.** Fast mode downscales screenshots to a 1280 px longest edge (Balanced 1600, Deliberate native) so uploads and vision prefill are smaller, while `ScreenGeometry` is recomputed for the encoded image's pixel grid so every model coordinate maps back onto the display exactly.
+- **Fast, correct app activation.** LaunchServices reopen activation replaces the cooperative `NSRunningApplication.activate` call, and `focus_app` resolves partial names, vendor prefixes and bundle IDs across all installed apps.
+- **No blocking Keychain.** API keys live in a private `0600` file; launch, continuous voice and every model step read them in microseconds with no approval dialogs.
+- **Monotonic timing, coalesced UI.** `LatencyTracker` uses the monotonic uptime clock, and `AppModel` publishes streamed text and the latency HUD at most every 50 ms (first token and step boundaries are flushed immediately).
+- **Fast input timings.** Click dwell, double-click interval, key dwell, scroll chunk delay, paste-restore delay, direct-type chunk delay and drag duration scale with **Action Speed** (Fast: 45 ms cursor glide, 8 ms click dwell, 30 ms settle, 8 ms key dwell, 140 ms paste restore, 150 ms drag). Deliberate keeps generous delays for VNC/remote desktops.
+- **Screen-settle detection** after actions (2–3 frames, quiet gap from `ActionSpeed`) so late-opening menus still make it into the next screenshot without waiting longer than needed.
+- **Opt-in trace:** launch with `GLIDEPATH_TRACE=1` to print a millisecond timeline of task start, step start, first token, tool start/finish, context attachment and completion to stderr.
+
+Skydive-style speed with a third-party API is still a sequence of screenshot → HTTP request → model tokens → tool execution → settle → next screenshot. OpenAI's own realtime computer-use loop is a private, co-located streaming system; no third-party client can match that latency profile. Your real-world latency is dominated by the model provider and model you select. Local models on Ollama/LM Studio can be private and cheap but usually much slower per step; Groq is fast but only for the models it hosts; frontier models via Kilo/OpenAI/Anthropic/Gemini are typically the most reliable at vision + tool calling. The optional latency HUD reports measured first-token, per-step, tool and total times so you can see exactly where time goes.
 
 ---
 
@@ -294,12 +319,12 @@ Sources/
                                   Permissions tabs), SettingsWindowController
     Speech/                       AppleSpeechSession (SpeechAnalyzer/SpeechTranscriber),
                                   BatchSTTSession, VoiceController
-    Agent/                        MacToolExecutor / MacToolCore (screens, input, overlays, AX, camera),
-                                  TargetGuard (target/display/window/cursor-occlusion guards)
-    Services/                     HotkeyManager (Carbon + Esc Esc event tap), PhysicalInputMonitor,
-                                  AccessibilityReader, LatencyTracker
+    Agent/                        MacToolExecutor / MacToolCore (screens, input, shell, overlays, AX, camera),
+                                  TargetGuard (target/display/window/cursor-occlusion guards),
+                                  ShellJobStore (background command jobs + captured output)
+    Services/                     HotkeyManager (Carbon + Esc Esc event tap), AccessibilityReader, LatencyTracker
     *.swift                       ScreenCaptureService, InputController, OverlayController,
-                                  CameraCaptureService, AudioCaptureEngine, KeychainStore, PermissionHelpers
+                                  CameraCaptureService, AudioCaptureEngine, SecretStore, PermissionHelpers
 Tests/GlidepathCoreTests/         80 XCTest cases (agent loop + batching/failure-breaker resilience, providers, speech protocol clients,
                                   model catalog, picker rows, settings, context pruning, safety,
                                   continuous-voice audio gate/text matching/persistent turn detection,
@@ -308,21 +333,21 @@ Resources/                        Info.plist, original app icon (1024 master, 25
 scripts/                          make_icon.py, make_icns.py, test_core_linux.sh, check_linux.sh,
                                   linux_stubs/ (type-level Apple framework stubs for Linux type-checking),
                                   sync_to_mac.sh, remote_build.sh, build_mac_app.sh, make_dmg.sh
-docs/QA_CHECKLIST.md              Manual Mac QA script (TCC, mic, webcam, model switching, takeover)
+docs/QA_CHECKLIST.md              Manual Mac QA script (TCC, mic, webcam, model switching, control)
 ```
 
 Key design points:
 
 - **Provider abstraction:** `ModelProvider` streams `ModelStreamEvent`s from a normalized `[ChatMessage]` + tool definitions; each adapter translates tools, image parts, tool calls/results, and cache controls to its wire format. `AgentLoop` never knows which vendor is answering.
-- **Settings:** `settings.json` lives in `~/Library/Application Support/Glidepath/`; writes are debounced 350 ms, flushed on quit. Secrets are Keychain-only.
-- **Window model:** the bar is a borderless `.nonactivatingPanel` so clicking it doesn't activate Glidepath or steal focus from your target app. It resigns key as soon as a task starts so physical typing goes to the target app and triggers takeover. Only Settings and the approval card activate Glidepath and restore the previously frontmost app on dismiss.
-- **Tool surface:** `take_screenshot`, `move_pointer`, `click`, `drag`, `scroll`, `press_key`, `type_text`, `focus_app`, `list_apps`, `read_ui`, `annotate`, `clear_annotations`, `take_photo`, `wait`, `request_confirmation`.
+- **Settings:** `settings.json` lives in `~/Library/Application Support/Glidepath/`; writes are debounced 350 ms, flushed on quit. API keys live in `secrets.json` (0600) beside it — never in `settings.json`, logs, or the Keychain.
+- **Window model:** the bar is a borderless `.nonactivatingPanel` so clicking it doesn't activate Glidepath or steal focus from your target app. It resigns key as soon as a task starts so your typing goes to the target app. Only Settings and the approval card activate Glidepath and restore the previously frontmost app on dismiss. Moving the mouse or typing never cancels a run.
+- **Tool surface:** `take_screenshot`, `move_pointer`, `click`, `drag`, `scroll`, `press_key`, `type_text`, `focus_app`, `run_command`, `check_command`, `list_apps`, `read_ui`, `annotate`, `clear_annotations`, `take_photo`, `wait`, `request_confirmation`.
 
 ---
 
 ## Testing
 
-Everything that can be verified without a Mac:
+All 80 `GlidepathCore` unit tests pass on the Mac itself (80/80, Swift 6.4.2, macOS 27.2.1) using a local XCTest shim runner, and the same suite is wired for Linux CI:
 
 ```bash
 scripts/check_linux.sh
@@ -354,7 +379,9 @@ scripts/test_core_linux.sh
 |---|---|
 | Gatekeeper says the app is damaged or can't be opened | Right-click → Open, or `xattr -dr com.apple.quarantine /Applications/Glidepath.app` |
 | Screen captures are black or fail | Confirm Screen Recording is on, then quit and reopen Glidepath. `permissions` status in Settings → Permissions refreshes automatically |
-| Clicks don't land / takeover isn't detected | Grant Accessibility; with the stable local signing identity the grant survives rebuilds. If you rebuilt with `GLIDEPATH_ADHOC=1` or switched identities, remove/re-add Glidepath in System Settings → Privacy & Security → Accessibility (or `tccutil reset Accessibility com.glidepath.app`) and grant again |
+| Clicks or keys don't land | Grant Accessibility; with the stable local signing identity the grant survives rebuilds. If you rebuilt with `GLIDEPATH_ADHOC=1` or switched identities, remove/re-add Glidepath in System Settings → Privacy & Security → Accessibility (or `tccutil reset Accessibility com.glidepath.app`) and grant again |
+| An app can't be found by `focus_app` | `focus_app` searches running apps and every `.app` under `/Applications`, `/System/Applications` and `~/Applications` by file name, display name, bundle ID, prefix and vendor prefix (e.g. "Pages" → Pages Creator Studio), then falls back to LaunchServices `open -a`. `list_apps` prints the installed catalog too |
+| A background command's output is empty | `check_command` with its job id shows the latest output; `stop=true` terminates it. Logs are kept in the temp directory under `GlidepathJobs/` |
 | Hotkey does nothing | Another app owns the combo. Pick another preset in Settings → General; the registration status is shown there |
 | `⌘D` doesn't toggle while idle | By design: it's only registered while listening/starting so it doesn't intercept `⌘D` in other apps |
 | `Refresh Models` fails | Save the API key first; check the base URL and protocol in Settings → Providers. Local servers must be running (Ollama `:11434`, LM Studio `:1234`) |

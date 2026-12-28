@@ -535,11 +535,11 @@ struct ProviderDetailView: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if model.hasAPIKey(forProviderID: providerID) {
-                        Label("A key is saved in the macOS Keychain — never in settings.json or logs.", systemImage: "checkmark.shield.fill")
+                        Label("A key is saved in a private 0600 file in Application Support — never in settings.json or logs, and never in the Keychain (no approval dialogs).", systemImage: "checkmark.shield.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.success)
                     } else {
-                        Label("No key saved yet. Keys are stored only in the macOS Keychain.", systemImage: "exclamationmark.triangle.fill")
+                        Label("No key saved yet. Keys are stored in a private 0600 file in Application Support.", systemImage: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.warning)
                     }
@@ -577,11 +577,11 @@ struct ProviderDetailView: View {
             return
         }
         if let error = model.saveAPIKey(trimmed, providerID: providerID) {
-            keyMessage = "Couldn't save to Keychain: \(error)"
+            keyMessage = "Couldn't save the key: \(error)"
             keyMessageIsError = true
         } else {
             apiKeyDraft = ""
-            keyMessage = "Saved the key to your macOS Keychain."
+            keyMessage = "Saved the key privately for this user."
             keyMessageIsError = false
         }
     }
@@ -589,7 +589,7 @@ struct ProviderDetailView: View {
     private func removeKey() {
         model.removeAPIKey(providerID: providerID)
         apiKeyDraft = ""
-        keyMessage = "Key removed from Keychain."
+        keyMessage = "Key removed."
         keyMessageIsError = false
     }
 
@@ -769,7 +769,7 @@ struct ProviderDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Its API key will be deleted from the Keychain. This can't be undone.")
+            Text("Its saved API key will be deleted. This can't be undone.")
         }
     }
 }

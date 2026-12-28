@@ -42,8 +42,6 @@ final class InputController {
     private let overlay: OverlayController
     private let actionSpeedProvider: () -> ActionSpeed
     private let source: CGEventSource?
-    /// Called whenever Glidepath posts a synthetic event so the physical-input fallback monitor can ignore it.
-    var onSyntheticEvent: (() -> Void)?
 
     init(overlay: OverlayController, actionSpeedProvider: @escaping () -> ActionSpeed) {
         self.overlay = overlay
@@ -287,14 +285,7 @@ final class InputController {
         let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { throw InputError.applicationNotFound(name) }
         let running = NSWorkspace.shared.runningApplications
-        if let existing = running.first(where: { app in
-            let localized = app.localizedName ?? ""
-            let bundleID = app.bundleIdentifier ?? ""
-            let fileName = app.bundleURL?.deletingPathExtension().lastPathComponent ?? ""
-            return localized.caseInsensitiveCompare(query) == .orderedSame
-                || bundleID.caseInsensitiveCompare(query) == .orderedSame
-                || fileName.caseInsensitiveCompare(query) == .orderedSame
-        }) {
+        if let existing = Self.matchRunningApp(query: query, in: running) {
             let brought = await bringToFront(existing, attempts: 3, timeoutPerAttempt: 0.8)
             guard brought else {
                 throw InputError.applicationNotFrontmost(existing.localizedName ?? query)
@@ -303,6 +294,14 @@ final class InputController {
         }
 
         guard let url = Self.applicationURL(for: query) else {
+            // Last resort: let LaunchServices resolve the name itself (`open -a "VS Code"`).
+            if let launched = await Self.openViaLaunchServices(name: query) {
+                let brought = await bringToFront(launched, attempts: 3, timeoutPerAttempt: 1.0)
+                guard brought else {
+                    throw InputError.applicationNotFrontmost(launched.localizedName ?? query)
+                }
+                return "Launched and focused \(launched.localizedName ?? query)."
+            }
             throw InputError.applicationNotFound(name)
         }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -324,18 +323,185 @@ final class InputController {
         return "Launched and focused \(launched.localizedName ?? query)."
     }
 
+    /// Finds the running app a model instruction refers to. Exact name, bundle ID and file name win; otherwise
+    /// a case-insensitive prefix, word-prefix or substring match is used so "Chrome" focuses "Google Chrome" and
+    /// "Code" focuses "Visual Studio Code" without burning an extra model round trip on a not-found error.
+    static func matchRunningApp(query: String, in running: [NSRunningApplication]) -> NSRunningApplication? {
+        let needle = normalizedAppName(query)
+        guard !needle.isEmpty else { return nil }
+        let candidates = running.filter { $0.activationPolicy != .prohibited }
+        var best: (app: NSRunningApplication, score: Int)?
+        for app in candidates {
+            let localized = normalizedAppName(app.localizedName ?? "")
+            let fileName = normalizedAppName(app.bundleURL?.deletingPathExtension().lastPathComponent ?? "")
+            let bundleID = (app.bundleIdentifier ?? "").lowercased()
+            if let score = matchScore(needle: needle, names: [localized, fileName], bundleID: bundleID),
+               score > (best?.score ?? Int.min) {
+                best = (app, score)
+            }
+        }
+        return best?.app
+    }
+
+    private static func normalizedAppName(_ name: String) -> String {
+        var value = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value.hasSuffix(".app") { value = String(value.dropLast(4)) }
+        return value
+    }
+
+    /// Lets LaunchServices resolve an app name or alias (`open -a <name>`) when our own catalog misses it.
+    private static func openViaLaunchServices(name: String) async -> NSRunningApplication? {
+        let exited: Int32 = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+                process.arguments = ["-a", name]
+                process.standardOutput = FileHandle.nullDevice
+                process.standardError = FileHandle.nullDevice
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(returning: -1)
+                    return
+                }
+                process.waitUntilExit()
+                continuation.resume(returning: process.terminationStatus)
+            }
+        }
+        guard exited == 0 else { return nil }
+        // Give LaunchServices a moment to register/activate the app, then find the best matching running app.
+        let needle = normalizedAppName(name)
+        for _ in 0..<20 {
+            if let match = matchRunningApp(query: name, in: NSWorkspace.shared.runningApplications) {
+                return match
+            }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               matchScore(needle: needle, names: [normalizedAppName(front.localizedName ?? "")], bundleID: (front.bundleIdentifier ?? "").lowercased()) != nil {
+                return front
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return NSWorkspace.shared.frontmostApplication
+    }
+
+    /// Scores how well an app matches a model-supplied name. Handles exact names, prefixes, word prefixes,
+    /// substrings, bundle IDs, compact bundle-ID matches ("vscode" → com.microsoft.vscode) and vendor-prefixed
+    /// names ("Apple Pages" → Pages Creator Studio).
+    static func matchScore(needle: String, names: [String], bundleID: String) -> Int? {
+        guard !needle.isEmpty else { return nil }
+        var variants = [needle]
+        for prefix in ["apple ", "microsoft ", "google ", "macos ", "mac ", "the "] where needle.hasPrefix(prefix) {
+            let rest = String(needle.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            if rest.count >= 2 { variants.append(rest) }
+        }
+        var best: Int?
+        for variant in variants {
+            let compactVariant = variant.replacingOccurrences(of: " ", with: "")
+            for value in names where !value.isEmpty {
+                if value == variant {
+                    best = max(best ?? 0, 400)
+                } else if value.hasPrefix(variant) {
+                    best = max(best ?? 0, 300 - value.count)
+                } else if value.split(separator: " ").contains(where: { $0.hasPrefix(variant) }) {
+                    best = max(best ?? 0, 200 - value.count)
+                } else if variant.count >= 3, value.contains(variant) {
+                    best = max(best ?? 0, 100 - value.count)
+                }
+            }
+            if !bundleID.isEmpty, variant.contains("."), bundleID == variant || bundleID.hasSuffix(variant) {
+                best = max(best ?? 0, 380)
+            }
+            if compactVariant.count >= 4, !bundleID.isEmpty,
+               bundleID.replacingOccurrences(of: ".", with: "").contains(compactVariant) {
+                best = max(best ?? 0, 150)
+            }
+        }
+        return best
+    }
+
+    struct InstalledApp {
+        let name: String
+        let fileName: String
+        let bundleID: String
+        let url: URL
+        let isBackground: Bool
+    }
+
+    /// User-facing apps installed in the standard Applications folders. Cached briefly because `list_apps`
+    /// and `focus_app` lookups run on the main actor.
+    private static var installedCache: (apps: [InstalledApp], fetchedAt: Date)?
+
+    static func installedApplications(includeBackground: Bool = false) -> [InstalledApp] {
+        let now = Date()
+        if let cache = installedCache, now.timeIntervalSince(cache.fetchedAt) < 60 {
+            return includeBackground ? cache.apps : cache.apps.filter { !$0.isBackground }
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let roots = ["/Applications", "/System/Applications", "\(home)/Applications"]
+        var seen = Set<String>()
+        var apps: [InstalledApp] = []
+        for root in roots {
+            guard let enumerator = FileManager.default.enumerator(
+                at: URL(fileURLWithPath: root),
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) else { continue }
+            var visited = 0
+            for case let url as URL in enumerator {
+                visited += 1
+                if visited > 4000 { break }
+                guard url.pathExtension.lowercased() == "app" else { continue }
+                enumerator.skipDescendants()
+                let path = url.standardizedFileURL.path
+                guard !seen.contains(path) else { continue }
+                seen.insert(path)
+                let plist = (try? Data(contentsOf: url.appendingPathComponent("Contents/Info.plist")))
+                    .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+                let file = url.deletingPathExtension().lastPathComponent
+                let display = (plist?["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? file
+                let bundleID = plist?["CFBundleIdentifier"] as? String ?? ""
+                let background = (plist?["LSUIElement"] as? Bool) == true || (plist?["LSBackgroundOnly"] as? Bool) == true
+                apps.append(InstalledApp(name: display, fileName: file, bundleID: bundleID, url: url, isBackground: background))
+            }
+        }
+        apps.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        installedCache = (apps, now)
+        return includeBackground ? apps : apps.filter { !$0.isBackground }
+    }
+
     /// Activates an app, verifies that it actually became frontmost, and retries a few times. A launch that is
     /// still bouncing, a hidden app, or a Space switch can delay activation; reporting success before the app is
     /// really frontmost would make the next action land in the wrong app.
+    ///
+    /// On macOS 14+ `NSRunningApplication.activate(options:)` is cooperative: called from a background menu-bar
+    /// app it returns `true` but is silently ignored. Asking LaunchServices to open the running bundle again
+    /// (`activates = true`, `createsNewApplicationInstance = false`) delivers a reopen/activate event instead,
+    /// which brings the app and its windows to the front in a few milliseconds.
     private func bringToFront(_ app: NSRunningApplication, attempts: Int, timeoutPerAttempt: TimeInterval) async -> Bool {
         let totalAttempts = max(1, attempts)
         for attempt in 0..<totalAttempts {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { return true }
             if app.isHidden { _ = app.unhide() }
-            _ = app.activate(options: [.activateAllWindows])
+            if let bundleURL = app.bundleURL {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                configuration.createsNewApplicationInstance = false
+                configuration.promptsUserIfNeeded = false
+                _ = try? await withCheckedThrowingContinuation { (continuation: CheckedContinuation<NSRunningApplication?, Error>) in
+                    NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { running, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                        } else {
+                            continuation.resume(returning: running)
+                        }
+                    }
+                }
+            } else {
+                _ = app.activate(options: [.activateAllWindows])
+            }
             if await waitForFrontmost(app, timeout: timeoutPerAttempt) { return true }
             if attempt < totalAttempts - 1 {
-                try? await Task.sleep(nanoseconds: 180_000_000)
+                try? await Task.sleep(nanoseconds: 60_000_000)
             }
         }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
@@ -352,14 +518,24 @@ final class InputController {
             let marker = app.processIdentifier == front ? " [frontmost]" : ""
             return "- \(name) (\(bundleID))\(marker)"
         }
-        return lines.isEmpty ? "No regular running applications found." : lines.joined(separator: "\n")
+        var output = "Running applications:\n" + (lines.isEmpty ? "(none)" : lines.joined(separator: "\n"))
+        let installed = Self.installedApplications()
+            .map { app -> String in
+                let name = app.name == app.fileName ? app.name : "\(app.name) [\(app.fileName)]"
+                return app.bundleID.isEmpty ? "- \(name)" : "- \(name) (\(app.bundleID))"
+            }
+        if !installed.isEmpty {
+            output += "\n\nInstalled applications (call focus_app with a name or bundle ID to open or switch):\n"
+            output += installed.joined(separator: "\n")
+        }
+        return output
     }
 
     private func waitForFrontmost(_ app: NSRunningApplication, timeout: TimeInterval) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, timeout) * 1_000_000_000)
+        while DispatchTime.now().uptimeNanoseconds < deadline {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier { return true }
-            try? await Task.sleep(nanoseconds: 70_000_000)
+            try? await Task.sleep(nanoseconds: 10_000_000)
         }
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
     }
@@ -407,6 +583,21 @@ final class InputController {
         }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: query) {
             return url
+        }
+        // Fuzzy match every installed app ("Chrome" → Google Chrome, "Pages" → Pages Creator Studio,
+        // "VS Code" → Visual Studio Code, "Apple Pages" → Pages Creator Studio). Matching uses the file name,
+        // Info.plist display name, bundle name and bundle identifier.
+        let needle = normalizedAppName(query)
+        if needle.count >= 2 {
+            var best: (url: URL, score: Int)?
+            for app in installedApplications(includeBackground: true) {
+                let names = [normalizedAppName(app.fileName), normalizedAppName(app.name)]
+                if let score = matchScore(needle: needle, names: names, bundleID: app.bundleID.lowercased()),
+                   score > (best?.score ?? Int.min) {
+                    best = (app.url, score)
+                }
+            }
+            if let best { return best.url }
         }
         return nil
     }
@@ -458,7 +649,6 @@ final class InputController {
 
     private func tag(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: Self.syntheticUserDataMagic)
-        onSyntheticEvent?()
     }
 
     private func postMouse(

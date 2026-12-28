@@ -259,7 +259,7 @@ struct GeneralSettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Providers, model selections, API keys in Keychain, hotkey, camera, and speech preferences are kept. Action speed returns to Fast with the default step and context limits.")
+            Text("Providers, model selections, saved API keys, hotkey, camera, and speech preferences are kept. Action speed returns to Fast with the default step and context limits.")
         }
     }
 }

@@ -15,7 +15,7 @@ struct PermissionsSettingsView: View {
             cameraCard
 
             SettingsCard(title: "Code Signing & Privacy", systemImage: "lock.shield.fill") {
-                Text("This build is ad-hoc signed rather than notarized with a Developer ID. macOS therefore ties permissions to this exact binary: after you replace Glidepath.app with a new build, previously granted permissions may show as denied until you toggle them on again. API keys live only in the macOS Keychain, and settings.json never contains secrets.")
+                Text("This build is ad-hoc signed rather than notarized with a Developer ID. macOS therefore ties permissions to this exact binary: after you replace Glidepath.app with a new build, previously granted permissions may show as denied until you toggle them on again. API keys live in a private 0600 file under Application Support (not the Keychain, so rebuilds never prompt), and settings.json never contains secrets.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -149,22 +149,56 @@ final class ScreenCaptureService {
         return CapturedFrame(image: cgImage, geometry: geometry, signature: signature)
     }
 
-    /// Encodes a raw frame as JPEG and packages it for the model conversation.
-    func encodeFrame(_ frame: CapturedFrame, jpegQuality: Double = 0.82) async throws -> ScreenCaptureResult {
+    /// Encodes a raw frame as JPEG and packages it for the model conversation. When `maxEdge` is positive the
+    /// frame is downscaled so its longest edge is at most that many pixels; `geometry` still maps the smaller
+    /// image's pixel grid onto the display.
+    func encodeFrame(_ frame: CapturedFrame, jpegQuality: Double = 0.82, maxEdge: Int = 0) async throws -> ScreenCaptureResult {
         let quality = min(1.0, max(0.3, jpegQuality))
         let cgImage = frame.image
         let attachment = try await Task.detached(priority: .userInitiated) { () throws -> ImageAttachment in
-            let data = try Self.encodeJPEG(cgImage, quality: quality)
+            let output = maxEdge > 0 ? Self.downscaled(cgImage, maxEdge: maxEdge) : cgImage
+            let data = try Self.encodeJPEG(output, quality: quality)
             return ImageAttachment(
                 mimeType: "image/jpeg",
                 data: data,
-                width: cgImage.width,
-                height: cgImage.height,
+                width: output.width,
+                height: output.height,
                 source: .screen,
                 label: "Screen"
             )
         }.value
-        return ScreenCaptureResult(image: attachment, geometry: frame.geometry, signature: frame.signature)
+        // The geometry must describe the exact pixel grid of the image the model receives (which may be
+        // downscaled), so every x/y the model reports maps back onto the display without drift.
+        let geometry = ScreenGeometry(
+            displayID: frame.geometry.displayID,
+            pixelWidth: attachment.width ?? cgImage.width,
+            pixelHeight: attachment.height ?? cgImage.height,
+            cgBounds: frame.geometry.cgBounds
+        )
+        return ScreenCaptureResult(image: attachment, geometry: geometry, signature: frame.signature)
+    }
+
+    /// Aspect-preserving downscale. Returns the original image when it already fits.
+    nonisolated static func downscaled(_ image: CGImage, maxEdge: Int) -> CGImage {
+        let width = image.width
+        let height = image.height
+        let longest = max(width, height)
+        guard maxEdge > 0, longest > maxEdge, width > 0, height > 0 else { return image }
+        let ratio = Double(maxEdge) / Double(longest)
+        let targetWidth = max(1, Int((Double(width) * ratio).rounded()))
+        let targetHeight = max(1, Int((Double(height) * ratio).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: targetWidth,
+            height: targetHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight))
+        return context.makeImage() ?? image
     }
 
     /// One-shot capture (frame + JPEG).

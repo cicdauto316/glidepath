@@ -95,8 +95,11 @@ final class MacToolCore {
         for attempt in 0..<3 {
             try Task.checkCancellation()
             let pidBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            // Probe the frontmost window off the main actor while ScreenCaptureKit renders the frame, so a
+            // slow AX reply never delays the screenshot the model is waiting for.
+            async let frontmostProbe = TargetEnvironment.currentFrontmost()
             let frame = try await capture.captureFrame(computeSignature: computeSignature)
-            let frontmost = TargetEnvironment.currentFrontmost()
+            let frontmost = await frontmostProbe
             lastFrame = frame
             lastFrontmost = frontmost
             if frontmost == nil || frontmost?.pid == pidBefore || attempt == 2 {
@@ -111,7 +114,11 @@ final class MacToolCore {
 
     private func captureOnceEncoded() async throws -> (result: ScreenCaptureResult, frontmost: FrontmostWindowInfo?) {
         let captured = try await captureFrameWithStableFrontmost()
-        let encoded = try await capture.encodeFrame(captured.frame, jpegQuality: 0.82)
+        let encoded = try await capture.encodeFrame(
+            captured.frame,
+            jpegQuality: 0.82,
+            maxEdge: settingsProvider().actionSpeed.screenshotMaxEdge
+        )
         return (encoded, captured.frontmost)
     }
 
@@ -135,7 +142,11 @@ final class MacToolCore {
                 break
             }
         }
-        let encoded = try await capture.encodeFrame(current.frame, jpegQuality: 0.82)
+        let encoded = try await capture.encodeFrame(
+            current.frame,
+            jpegQuality: 0.82,
+            maxEdge: settingsProvider().actionSpeed.screenshotMaxEdge
+        )
         return (encoded, current.frontmost)
     }
 
@@ -159,11 +170,12 @@ final class MacToolCore {
         )
     }
 
-    private func refreshSnapshotFrontmost() {
+    private func refreshSnapshotFrontmost() async {
         guard let snapshot = latestSnapshot else { return }
+        let frontmost = await TargetEnvironment.currentFrontmost()
         snapshotGeneration += 1
         latestSnapshot = TargetSnapshot(
-            frontmost: TargetEnvironment.currentFrontmost(),
+            frontmost: frontmost,
             displayID: snapshot.displayID,
             displayBounds: snapshot.displayBounds,
             pixelWidth: snapshot.pixelWidth,
@@ -189,10 +201,10 @@ final class MacToolCore {
         }
 
         guard let expected = snapshot.frontmost else { return }
-        var probed = TargetEnvironment.currentFrontmost()
+        var probed = await TargetEnvironment.currentFrontmost()
         if probed == nil {
             try? await Task.sleep(nanoseconds: 120_000_000)
-            probed = TargetEnvironment.currentFrontmost()
+            probed = await TargetEnvironment.currentFrontmost()
         }
         guard let initialFrontmost = probed else { return }
         var current = initialFrontmost
@@ -203,7 +215,7 @@ final class MacToolCore {
             for _ in 0..<15 {
                 try Task.checkCancellation()
                 try? await Task.sleep(nanoseconds: 80_000_000)
-                if let now = TargetEnvironment.currentFrontmost(), now.pid != getpid() {
+                if let now = await TargetEnvironment.currentFrontmost(), now.pid != getpid() {
                     current = now
                     break
                 }
@@ -433,8 +445,37 @@ final class MacToolCore {
                 throw ToolToolError.invalidArguments("Missing \"app\".")
             }
             let message = try await input.focusApp(app)
-            refreshSnapshotFrontmost()
+            await refreshSnapshotFrontmost()
             return ToolExecutionResult(toolCallID: call.id, output: message, screenChanged: true)
+
+        case AgentToolName.runCommand:
+            guard let command = args["command"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !command.isEmpty else {
+                throw ToolToolError.invalidArguments("Missing \"command\".")
+            }
+            let timeoutMs = min(60_000, max(500, args["timeout_ms"]?.intValue ?? 15_000))
+            let background = args["background"]?.boolValue ?? false
+            if background {
+                do {
+                    let job = try ShellJobStore.shared.start(command: command)
+                    return ToolExecutionResult(
+                        toolCallID: call.id,
+                        output: "Started background command \(job.id) (pid \(job.pid)): \(command)\nUse check_command with id=\"\(job.id)\" to read its status and output, or stop=true to terminate it.",
+                        screenChanged: false
+                    )
+                } catch {
+                    throw ToolToolError.invalidArguments("Could not start background command: \(error.localizedDescription)")
+                }
+            }
+            let output = await Self.runShellCommand(command, timeoutMs: timeoutMs)
+            return ToolExecutionResult(toolCallID: call.id, output: output, screenChanged: true)
+
+        case AgentToolName.checkCommand:
+            let rawID = args["id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let jobID = (rawID?.isEmpty ?? true) ? nil : rawID
+            let stop = args["stop"]?.boolValue ?? false
+            let summary = ShellJobStore.shared.describe(id: jobID, stop: stop)
+            return ToolExecutionResult(toolCallID: call.id, output: summary, screenChanged: false)
 
         case AgentToolName.listApps:
             return ToolExecutionResult(toolCallID: call.id, output: input.listRunningApps(), screenChanged: false)
@@ -444,7 +485,7 @@ final class MacToolCore {
             let maxElements = min(150, max(10, args["max_elements"]?.intValue ?? 80))
             let text = try AccessibilityReader.readFrontmost(filter: filter, maxElements: maxElements)
             var output = text
-            if let expected = latestSnapshot?.frontmost, let current = TargetEnvironment.currentFrontmost(), current.pid != expected.pid {
+            if let expected = latestSnapshot?.frontmost, let current = await TargetEnvironment.currentFrontmost(), current.pid != expected.pid {
                 output = "Note: the frontmost app is now “\(current.appName)”, but your latest screenshot was taken while “\(expected.appName)” was in front.\n" + text
             }
             return ToolExecutionResult(toolCallID: call.id, output: output, screenChanged: false)
@@ -487,6 +528,90 @@ final class MacToolCore {
         default:
             throw ToolToolError.unknownTool(call.name)
         }
+    }
+
+    // MARK: - Shell
+
+    /// Runs a non-interactive zsh command with a timeout, returning the exit code plus captured stdout/stderr.
+    private nonisolated static func runShellCommand(_ command: String, timeoutMs: Int) async -> String {
+        await Task.detached(priority: .userInitiated) { () async -> String in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            process.arguments = ["-lc", command]
+            var env = ProcessInfo.processInfo.environment
+            let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            if let path = env["PATH"], !path.isEmpty {
+                env["PATH"] = "\(defaultPath):\(path)"
+            } else {
+                env["PATH"] = defaultPath
+            }
+            env["TERM"] = "dumb"
+            env["NO_COLOR"] = "1"
+            process.environment = env
+            let stdoutPipe = Pipe()
+            let stderrPipe = Pipe()
+            process.standardOutput = stdoutPipe
+            process.standardError = stderrPipe
+            process.standardInput = FileHandle.nullDevice
+            do {
+                try process.run()
+            } catch {
+                return "Could not run command: \(error.localizedDescription)"
+            }
+            let outHandle = stdoutPipe.fileHandleForReading
+            let errHandle = stderrPipe.fileHandleForReading
+            let readLock = NSLock()
+            var outData = Data()
+            var errData = Data()
+            let readGroup = DispatchGroup()
+            readGroup.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = outHandle.readDataToEndOfFile()
+                readLock.lock(); outData = data; readLock.unlock()
+                readGroup.leave()
+            }
+            readGroup.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let data = errHandle.readDataToEndOfFile()
+                readLock.lock(); errData = data; readLock.unlock()
+                readGroup.leave()
+            }
+            let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeoutMs) * 1_000_000
+            var timedOut = false
+            while process.isRunning {
+                if DispatchTime.now().uptimeNanoseconds >= deadline {
+                    timedOut = true
+                    process.terminate()
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+            process.waitUntilExit()
+            if readGroup.wait(timeout: .now() + 0.5) == .timedOut {
+                // A background child inherited the pipe; close our ends so the readers can finish.
+                outHandle.closeFile()
+                errHandle.closeFile()
+                _ = readGroup.wait(timeout: .now() + 0.5)
+            }
+            readLock.lock()
+            let out = outData
+            let err = errData
+            readLock.unlock()
+            let outText = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            let errText = String(decoding: err, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            var combined = ""
+            if !outText.isEmpty { combined = outText }
+            if !errText.isEmpty {
+                combined += (combined.isEmpty ? "" : "\n") + "stderr: " + errText
+            }
+            let limit = 12_000
+            if combined.count > limit {
+                combined = String(combined.prefix(limit)) + "\n… truncated"
+            }
+            var header = "exit code \(process.terminationStatus)"
+            if timedOut { header += " (timed out after \(timeoutMs) ms)" }
+            return combined.isEmpty ? header + " — no output" : header + "\n" + combined
+        }.value
     }
 
     // MARK: - Camera

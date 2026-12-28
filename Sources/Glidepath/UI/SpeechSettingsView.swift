@@ -243,7 +243,7 @@ struct SpeechSettingsView: View {
                         Button("Remove") {
                             model.removeSTTAPIKey(providerID: preset.id)
                             sttKeyDraft = ""
-                            keyMessage = "Key removed from Keychain."
+                            keyMessage = "Key removed."
                             keyMessageIsError = false
                         }
                         .buttonStyle(.bordered)
@@ -251,7 +251,7 @@ struct SpeechSettingsView: View {
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if model.hasSTTAPIKey(forProviderID: preset.id) {
-                        Label("A key is saved for \(preset.name) in the macOS Keychain.", systemImage: "checkmark.shield.fill")
+                        Label("A key is saved privately for \(preset.name).", systemImage: "checkmark.shield.fill")
                             .font(.system(size: 11))
                             .foregroundStyle(Theme.success)
                     } else if preset.requiresAPIKey {
@@ -296,11 +296,11 @@ struct SpeechSettingsView: View {
             return
         }
         if let error = model.saveSTTAPIKey(trimmed, providerID: preset.id) {
-            keyMessage = "Couldn't save to Keychain: \(error)"
+            keyMessage = "Couldn't save the key: \(error)"
             keyMessageIsError = true
         } else {
             sttKeyDraft = ""
-            keyMessage = "Saved the key for \(preset.name) to your macOS Keychain."
+            keyMessage = "Saved the key for \(preset.name) privately for this user."
             keyMessageIsError = false
         }
     }

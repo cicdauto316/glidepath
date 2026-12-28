@@ -119,6 +119,17 @@ public enum ActionSpeed: String, Codable, CaseIterable, Sendable {
         case .fast: return 150
         }
     }
+
+    /// Longest edge, in pixels, of the screenshot sent to the model. Smaller images upload and prefill
+    /// markedly faster (fewer vision tokens) while coordinates still map exactly through the capture geometry.
+    /// Zero keeps the display's native resolution.
+    public var screenshotMaxEdge: Int {
+        switch self {
+        case .deliberate: return 0
+        case .balanced: return 1600
+        case .fast: return 1280
+        }
+    }
 }
 
 public struct HotkeyConfig: Codable, Equatable, Sendable {
