@@ -43,6 +43,16 @@ Glidepath is an independent, original app in the spirit of OpenAI's Skydive inte
 
 ---
 
+## Glidepath vs Freefall (side by side)
+
+[Watch the side-by-side clip](docs/videos/glidepath-vs-freefall.mp4) (22 s, 1920×684, Glidepath on the left, Freefall on the right).
+
+<video src="docs/videos/glidepath-vs-freefall.mp4" controls width="960"></video>
+
+Both apps were given the same task, *"Open Calculator and compute 17 times 23"*, and both used the same model, `glm-5.3-flash`. The runs were **sequential**, not simultaneous, because the two agents share one cursor. In this single run, Freefall showed 391 at about 8 s and Glidepath at about 16 s on the screen recording. Treat this as one anecdotal data point: it is not a benchmark, and the timings include start-up and setup differences between the two runs.
+
+---
+
 ## Requirements
 
 | | |

@@ -11,3 +11,5 @@ Fastlane/
 *.p8
 *.cer
 *.mobileprovision
+
+.omo/
