@@ -109,6 +109,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        updatesItem.target = self
+        menu.addItem(updatesItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: "Quit Glidepath", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -136,6 +140,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openProviderSettings(_ sender: Any?) {
         model?.openSettings(tab: .providers)
+    }
+
+    @objc private func checkForUpdates(_ sender: Any?) {
+        guard let model, !model.updateCheckState.isChecking else { return }
+        Task { @MainActor [weak self] in
+            let state = await model.checkForUpdates()
+            self?.presentUpdateCheckOutcome(state)
+        }
+    }
+
+    private func presentUpdateCheckOutcome(_ state: UpdateCheckState) {
+        switch state {
+        case .idle, .checking:
+            return
+        case .upToDate(let current, let latest):
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Glidepath is up to date"
+            alert.informativeText = "You're running version \(current). The latest GitHub release is v\(latest)."
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+        case .updateAvailable(let current, let latest, let releaseURL, _):
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "Update available: v\(latest)"
+            alert.informativeText = "You're running v\(current). Download the latest Glidepath from the GitHub release page."
+            alert.addButton(withTitle: "Download")
+            alert.addButton(withTitle: "Later")
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn {
+                model?.openURL(releaseURL)
+            }
+        case .failed(let message):
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Couldn't check for updates"
+            alert.informativeText = message
+            alert.addButton(withTitle: "OK")
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 
     @objc private func showAbout(_ sender: Any?) {
@@ -168,6 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let aboutItem = NSMenuItem(title: "About Glidepath", action: #selector(showAbout(_:)), keyEquivalent: "")
         aboutItem.target = self
         appMenu.addItem(aboutItem)
+        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
+        updatesItem.target = self
+        appMenu.addItem(updatesItem)
         appMenu.addItem(.separator())
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: ",")
         settingsItem.target = self

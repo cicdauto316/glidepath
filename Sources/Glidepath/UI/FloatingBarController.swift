@@ -28,6 +28,7 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     private let replyPanel: NSPanel
     private let replyHostingView: NSHostingView<ReplyBubbleView>
     private var replyVisible = false
+    private var measuredReplySize: CGSize = .zero
     private var replyUpdateScheduled = false
     /// Hiding the bar — or the auto-dismiss timer firing once an answer is delivered — dismisses the reply
     /// textbox. It stays dismissed when the pill is summoned again until new content arrives.
@@ -64,6 +65,11 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             contentSize: model.barContentSize
         )
         super.init()
+        replyHostingView.rootView = ReplyBubbleView(model: model) { [weak self] size in
+            guard let self, size.width > 1, size.height > 1, size != self.measuredReplySize else { return }
+            self.measuredReplySize = size
+            self.scheduleReplyUpdate()
+        }
         configurePanel()
         configureSubscriptions()
     }
@@ -71,6 +77,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
     // MARK: - Setup
 
     private func configurePanel() {
+        // Only the floating surfaces use fixed ink colors; Settings keeps the user's appearance.
+        panel.appearance = NSAppearance(named: .aqua)
+        replyPanel.appearance = panel.appearance
         panel.isFloatingPanel = true
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
@@ -123,7 +132,18 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
         model.$streamedText.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
         model.$activityLog.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
         model.$statusMessage.sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
-        model.$latencySnapshot.removeDuplicates().sink { [weak self] _ in self?.replyContentChanged() }.store(in: &cancellables)
+        model.$latencySnapshot
+            .sink { [weak self] _ in
+                guard let self, self.model.settings.showLatencyHUD else { return }
+                self.replyContentChanged()
+            }
+            .store(in: &cancellables)
+        model.$settings
+            .map(\.showLatencyHUD)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in self?.replyContentChanged() }
+            .store(in: &cancellables)
 
         model.$isBarCollapsed
             .removeDuplicates()
@@ -224,8 +244,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             hideReplyBubble()
             return
         }
-        replyHostingView.layoutSubtreeIfNeeded()
-        var size = replyHostingView.fittingSize
+        // SwiftUI reports intrinsic size changes. Streaming another token on the same line
+        // does not require synchronously laying out the hosting view or redrawing the window.
+        var size = measuredReplySize
         if size.width < 2 || size.height < 2 {
             size = NSSize(width: ReplyBubbleMetrics.width + FloatingBarMetrics.shadowMargin * 2, height: 80)
         }
@@ -247,7 +268,9 @@ final class FloatingBarController: NSObject, NSWindowDelegate {
             y = max(y, visible.minY + gap)
         }
         let frame = NSRect(x: x, y: y, width: width, height: height)
-        replyPanel.setFrame(frame, display: true)
+        if replyPanel.frame != frame {
+            replyPanel.setFrame(frame, display: true)
+        }
         if !replyVisible || !replyPanel.isVisible {
             replyVisible = true
             replyPanel.orderFrontRegardless()

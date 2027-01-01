@@ -14,7 +14,7 @@ func providerIconName(_ provider: ProviderConfig) -> String {
 
 struct SettingsView: View {
     @ObservedObject var model: AppModel
-    private let permissionTimer = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
+    private let permissionTimer = Timer.publish(every: 5.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -31,7 +31,13 @@ struct SettingsView: View {
             model.refreshCameras()
         }
         .onReceive(permissionTimer) { _ in
+            guard model.settingsTab == .permissions || model.settingsTab == .camera else { return }
             model.refreshPermissions()
+        }
+        .onChange(of: model.settingsTab) { _, tab in
+            if tab == .permissions || tab == .camera {
+                model.refreshPermissions()
+            }
         }
     }
 

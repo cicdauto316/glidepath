@@ -28,6 +28,32 @@ enum VoiceFailureKind: Equatable, Sendable {
     case other
 }
 
+/// High-frequency microphone meter kept separate from `VoiceController` so 25 Hz level updates only
+/// invalidate the small level-bars view, never the whole pill and reply hierarchy.
+@MainActor
+final class VoiceLevelModel: ObservableObject {
+    private(set) var envelope: Double = 0
+    @Published private(set) var level: Double = 0
+    @Published private(set) var isSpeechActive = false
+
+    func setLevel(_ newValue: Double) {
+        let clamped = min(1, max(0, newValue))
+        envelope = clamped
+        let quantized = clamped < 0.02 ? 0 : (clamped * 50).rounded() / 50
+        if quantized != level { level = quantized }
+    }
+
+    func setSpeechActive(_ newValue: Bool) {
+        if isSpeechActive != newValue { isSpeechActive = newValue }
+    }
+
+    func reset() {
+        envelope = 0
+        if level != 0 { level = 0 }
+        if isSpeechActive { isSpeechActive = false }
+    }
+}
+
 /// Drives one listening session: captures the microphone, streams audio to the selected STT provider (or Apple's
 /// on-device SpeechAnalyzer), runs local voice-activity detection, and uses GlidepathCore's TurnDetector to decide
 /// when an utterance is committed. Input only — no text-to-speech is ever used.
@@ -43,10 +69,9 @@ final class VoiceController: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var displayText: String = ""
     @Published private(set) var noticeText: String?
-    @Published private(set) var level: Double = 0
-    @Published private(set) var isSpeechActive: Bool = false
     @Published private(set) var providerName: String = ""
     @Published private(set) var providerModel: String = ""
+    let meter = VoiceLevelModel()
 
     var onCommit: ((String) -> Void)?
     var onEagerStart: ((String) -> Void)?
@@ -88,8 +113,7 @@ final class VoiceController: ObservableObject {
         phase = .starting
         displayText = ""
         noticeText = nil
-        level = 0
-        isSpeechActive = false
+        meter.reset()
         hasSpeechInBuffer = false
         speechChunkCount = 0
         noiseFloor = 0.0035
@@ -226,8 +250,7 @@ final class VoiceController: ObservableObject {
         phase = .idle
         displayText = ""
         noticeText = nil
-        level = 0
-        isSpeechActive = false
+        meter.reset()
     }
 
     private func fail(_ error: Error, kind: VoiceFailureKind? = nil) {
@@ -274,8 +297,7 @@ final class VoiceController: ObservableObject {
         if let activeSession {
             Task { await activeSession.close() }
         }
-        level = 0
-        isSpeechActive = false
+        meter.reset()
         hasSpeechInBuffer = false
         speechChunkCount = 0
         audioGate.finishTurn()
@@ -324,7 +346,7 @@ final class VoiceController: ObservableObject {
 
         if speech {
             detector?.noteSpeechActivity(at: now)
-            isSpeechActive = true
+            meter.setSpeechActive(true)
             lastSpeechAt = now
             if isBatch {
                 hasSpeechInBuffer = true
@@ -333,12 +355,12 @@ final class VoiceController: ObservableObject {
         } else {
             noiseFloor = min(0.02, max(0.0008, noiseFloor * 0.985 + rms * 0.015))
             if let lastSpeechAt, now.timeIntervalSince(lastSpeechAt) > 0.45 {
-                isSpeechActive = false
+                meter.setSpeechActive(false)
             }
         }
 
         let targetLevel = min(1.0, rms * 14.0)
-        level = max(level * 0.5, targetLevel)
+        meter.setLevel(max(meter.envelope * 0.5, targetLevel))
 
         // Only stream audio once speech begins (with a short pre-roll), then keep streaming trailing silence
         // so server-side endpointing hears the pause. Waiting silence never leaves the Mac.
@@ -393,8 +415,7 @@ final class VoiceController: ObservableObject {
     private func tick(token: Int) {
         guard token == generation else { return }
         let now = Date()
-        level *= 0.82
-        if level < 0.01 { level = 0 }
+        meter.setLevel(meter.envelope * 0.82)
 
         if let outputs = detector?.tick(at: now) {
             for output in outputs {
@@ -455,8 +476,7 @@ final class VoiceController: ObservableObject {
         phase = .idle
         displayText = ""
         noticeText = nil
-        level = 0
-        isSpeechActive = false
+        meter.reset()
         onDisconnect?()
     }
 

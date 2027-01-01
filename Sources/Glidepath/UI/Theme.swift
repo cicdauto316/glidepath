@@ -74,6 +74,7 @@ struct VoiceLevelBars: View {
     var active: Bool
     var barCount: Int = 6
     var color: Color = Theme.accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 2.5) {
@@ -89,7 +90,17 @@ struct VoiceLevelBars: View {
             }
         }
         .frame(height: 18, alignment: .center)
-        .animation(.easeOut(duration: 0.12), value: level)
+        .animation(reduceMotion ? nil : .linear(duration: 0.06), value: level)
+    }
+}
+
+/// Observes the high-frequency meter on its own so level updates don't re-render the whole bar.
+struct VoiceLevelMeterView: View {
+    @ObservedObject var meter: VoiceLevelModel
+    var barCount: Int = 3
+
+    var body: some View {
+        VoiceLevelBars(level: meter.level, active: meter.isSpeechActive, barCount: barCount)
     }
 }
 

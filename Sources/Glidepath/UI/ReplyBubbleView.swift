@@ -17,6 +17,7 @@ private struct ReplyContentHeightKey: PreferenceKey {
 /// tool activity or assistant text to show. The pill itself never grows — replies live here.
 struct ReplyBubbleView: View {
     @ObservedObject var model: AppModel
+    var onSizeChange: (CGSize) -> Void = { _ in }
     @State private var contentHeight: CGFloat = 0
 
     private var displayText: String {
@@ -58,6 +59,8 @@ struct ReplyBubbleView: View {
         )
         .shadow(color: .black.opacity(0.16), radius: 10, x: 0, y: 5)
         .padding(FloatingBarMetrics.shadowMargin)
+        .fixedSize()
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { onSizeChange($0) }
     }
 
     @ViewBuilder
@@ -73,7 +76,6 @@ struct ReplyBubbleView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Theme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
                 }
             }
             ForEach(recentActivity) { item in
@@ -113,7 +115,7 @@ struct ReplyBubbleView: View {
                         }
                     }
                     .onChange(of: displayText) { _, _ in
-                        withAnimation(.easeOut(duration: 0.12)) {
+                        if contentHeight > 140 {
                             proxy.scrollTo("replyBottom", anchor: .bottom)
                         }
                     }

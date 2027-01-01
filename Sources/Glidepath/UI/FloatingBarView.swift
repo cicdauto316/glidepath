@@ -9,6 +9,11 @@ enum FloatingBarMetrics {
     /// Visual gap between the top of the visible pill and the top of the screen's visible frame.
     static let topGap: CGFloat = 8
     static let sideGap: CGFloat = 12
+    static let compactHeight: CGFloat = 28
+    static let actionSize: CGFloat = 24
+    static let actionInset = (compactHeight - actionSize) / 2
+    static let actionFont = Font.system(size: 10, weight: .semibold)
+    static let hoverFade = Animation.easeOut(duration: 0.12)
 }
 
 private struct BarContentSizeKey: PreferenceKey {
@@ -127,7 +132,8 @@ struct FloatingBarView: View {
             Image(systemName: "keyboard")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Theme.textTertiary)
-            TextField("Ask Glidepath…", text: $model.draftText)
+            TextField("Instruction", text: $model.draftText,
+                      prompt: Text("Ask Glidepath…").foregroundColor(Theme.textPrimary))
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .foregroundStyle(Theme.textPrimary)
@@ -263,7 +269,7 @@ struct FloatingBarView: View {
             .help(voiceButtonHelp)
 
             if voice.isListening {
-                VoiceLevelBars(level: voice.level, active: voice.isSpeechActive, barCount: 4)
+                VoiceLevelMeterView(meter: voice.meter, barCount: 4)
                     .frame(width: 18)
             }
 
@@ -340,7 +346,7 @@ struct FloatingBarView: View {
                             .foregroundStyle(voice.isListening ? Theme.accent : Theme.textTertiary)
                     }
                     if voice.isListening {
-                        VoiceLevelBars(level: voice.level, active: voice.isSpeechActive, barCount: 3)
+                        VoiceLevelMeterView(meter: voice.meter, barCount: 3)
                             .frame(width: 14)
                     }
                 }
@@ -420,6 +426,9 @@ struct FloatingBarView: View {
 struct CollapsedBarView: View {
     @ObservedObject var model: AppModel
     @ObservedObject var voice: VoiceController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+    @FocusState private var hideFocused: Bool
 
     private var title: String {
         if model.isRunning { return "Working" }
@@ -441,12 +450,12 @@ struct CollapsedBarView: View {
         return .clear
     }
 
-    var body: some View {
-        ZStack {
+    private var status: some View {
+        Button { model.expandBar() } label: {
             HStack(spacing: 5) {
                 BrandMark(size: 15)
                 if voice.isListening {
-                    VoiceLevelBars(level: voice.level, active: voice.isSpeechActive, barCount: 3)
+                    VoiceLevelMeterView(meter: voice.meter, barCount: 3)
                         .frame(width: 16)
                 } else if model.isRunning {
                     ProgressView()
@@ -465,12 +474,59 @@ struct CollapsedBarView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .allowsHitTesting(false)
-
-            WindowDragHandle(onClick: { model.expandBar() })
+            .padding(.leading, 9)
+            .padding(.trailing, 5)
+            .frame(height: FloatingBarMetrics.compactHeight)
         }
-        .padding(.horizontal, 9)
-        .frame(height: 28)
+        .buttonStyle(.plain)
+        .overlay {
+            WindowDragHandle(onClick: { model.expandBar() })
+                .accessibilityHidden(true)
+        }
+        .accessibilityLabel("Expand Glidepath")
+        .accessibilityValue(title)
+        .help("Click to ask · drag to move or dock at a top corner")
+    }
+
+    @ViewBuilder private var action: some View {
+        if model.isRunning {
+            Button { model.stopTask() } label: {
+                Image(systemName: "stop.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: FloatingBarMetrics.actionSize, height: FloatingBarMetrics.actionSize)
+                    .background(Circle().fill(Theme.danger))
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Stop task")
+            .help("Stop the task (Esc Esc)")
+        } else {
+            // Fade only the label: the slot and accessible button stay in place.
+            Button { model.hideBar() } label: {
+                Image(systemName: "xmark")
+                    .foregroundStyle(Theme.textSecondary)
+                    .frame(width: FloatingBarMetrics.actionSize, height: FloatingBarMetrics.actionSize)
+                    .background(Circle().fill(Theme.stroke))
+                    .contentShape(Rectangle())
+                    .opacity(hovering || hideFocused ? 1 : 0)
+                    .animation(reduceMotion ? nil : FloatingBarMetrics.hoverFade, value: hovering)
+            }
+            .focused($hideFocused)
+            .allowsHitTesting(hovering)
+            .accessibilityLabel("Hide Glidepath")
+            .help("Hide Glidepath")
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            status
+            action
+                .font(FloatingBarMetrics.actionFont)
+                .buttonStyle(.plain)
+        }
+        .padding(.trailing, FloatingBarMetrics.actionInset)
+        .contentShape(Capsule())
+        .onHover { hovering = $0 }
         .glassEffect(.regular, in: Capsule())
         .overlay(
             Capsule()
@@ -491,6 +547,5 @@ struct CollapsedBarView: View {
         )
         .shadow(color: .black.opacity(0.16), radius: 8, x: 0, y: 4)
         .padding(FloatingBarMetrics.shadowMargin)
-        .help("Click to ask · drag to move or dock at a top corner")
     }
 }

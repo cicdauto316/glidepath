@@ -83,6 +83,7 @@ struct GeneralSettingsView: View {
             contextCard
             hotkeysCard
             instructionsCard
+            updatesCard
             resetCard
         }
     }
@@ -230,6 +231,59 @@ struct GeneralSettingsView: View {
                 .controlSize(.small)
                 .disabled(model.settings.customInstructions.isEmpty)
             }
+        }
+    }
+
+    // MARK: - Updates
+
+    private var updatesCard: some View {
+        SettingsCard(title: "Updates", systemImage: "arrow.triangle.2.circlepath") {
+            HStack(alignment: .center, spacing: 10) {
+                Text("Version \(model.appVersion)")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if model.updateCheckState.isChecking {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button("Check for Updates") {
+                    Task { await model.checkForUpdates() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.updateCheckState.isChecking)
+            }
+            updateStatusView
+        }
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch model.updateCheckState {
+        case .idle, .checking:
+            EmptyView()
+        case .upToDate(let current, _):
+            Text("You're up to date (v\(current)).")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .updateAvailable(_, let latest, _, _):
+            HStack(spacing: 8) {
+                Text("Update available: v\(latest)")
+                    .font(.system(size: 11.5, weight: .medium))
+                Spacer(minLength: 8)
+                Button("View Release") {
+                    model.openUpdateReleasePage()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        case .failed(let message):
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Theme.warning)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -88,6 +88,19 @@ enum ModelFetchState: Equatable {
     }
 }
 
+enum UpdateCheckState: Equatable {
+    case idle
+    case checking
+    case upToDate(current: String, latest: String)
+    case updateAvailable(current: String, latest: String, releaseURL: URL, downloadURL: URL?)
+    case failed(String)
+
+    var isChecking: Bool {
+        if case .checking = self { return true }
+        return false
+    }
+}
+
 struct ActivityItem: Identifiable, Equatable {
     enum Kind: Equatable {
         case tool
@@ -147,7 +160,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var pendingConfirmation: ConfirmationRequest?
     @Published var statusMessage: String?
     @Published var statusIsError = false
-    @Published private(set) var statusLine = "Ready"
     @Published private(set) var latencySnapshot = LatencySnapshot()
 
     // MARK: - Bar & input state
@@ -171,6 +183,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var permissions = PermissionService.snapshot()
     @Published private(set) var cameraDevices: [CameraDeviceSummary] = []
     @Published var cameraTestMessage: String?
+
+    // MARK: - Updates
+
+    @Published private(set) var updateCheckState: UpdateCheckState = .idle
 
     // MARK: - Services
 
@@ -198,6 +214,7 @@ final class AppModel: ObservableObject {
 
     private let store: SettingsStore
     private let catalog = ModelCatalogService()
+    private let updateChecker = UpdateChecker()
     private let confirmationController = ConfirmationDialogController()
 
     private var cancellables = Set<AnyCancellable>()
@@ -1036,7 +1053,6 @@ final class AppModel: ObservableObject {
             if isRunning {
                 // Barge-in: swap to the new instruction as soon as the cancelled run unwinds in finishRun.
                 pendingVoiceInstruction = cleaned
-                statusLine = "Redirecting…"
                 isBarVisible = true
                 stopTask(clearPendingInstruction: false)
                 return
@@ -1254,7 +1270,6 @@ final class AppModel: ObservableObject {
         activityLog = []
         toolItemIDs = [:]
         pendingConfirmation = nil
-        statusLine = "Starting…"
         isRunning = true
         toolCore.setInstruction(text)
         traceStart = DispatchTime.now().uptimeNanoseconds
@@ -1348,22 +1363,18 @@ final class AppModel: ObservableObject {
         case .completed:
             if finalText.isEmpty { finalText = result.finalText }
             if streamedText == finalText { streamedText = "" }
-            statusLine = "Done in \(result.steps) step\(result.steps == 1 ? "" : "s")"
         case .cancelled:
             resetPendingStream()
             streamedText = ""
-            statusLine = "Stopped"
         case .failed(let message):
             resetPendingStream()
             streamedText = ""
-            statusLine = "Needs attention"
             if statusMessage == nil {
                 setStatus(message, error: true)
             }
         case .maxStepsReached:
             resetPendingStream()
             streamedText = ""
-            statusLine = "Step limit reached"
         }
 
         // A barge-in instruction queued while the old task was running starts now, after that task is fully done.
@@ -1438,12 +1449,10 @@ final class AppModel: ObservableObject {
         switch event {
         case .runStarted:
             trace("runStarted")
-            statusLine = "Starting…"
 
         case .stepStarted(let step, let providerName, let model):
             trace("step \(step) started (\(providerName) / \(model))")
             resetPendingStream()
-            statusLine = "Step \(step) · \(providerName) · \(model)"
             latency.beginStep(step: step, providerName: providerName, model: model)
             publishLatency()
 
@@ -1549,7 +1558,6 @@ final class AppModel: ObservableObject {
             streamedText = ""
             latency.finish()
             publishLatency()
-            statusLine = "Done"
 
         case .cancelled:
             trace("cancelled")
@@ -1557,7 +1565,6 @@ final class AppModel: ObservableObject {
             streamedText = ""
             latency.finish()
             publishLatency()
-            statusLine = "Stopped"
 
         case .failed(let message):
             trace("failed: \(message)")
@@ -1565,7 +1572,6 @@ final class AppModel: ObservableObject {
             streamedText = ""
             latency.finish()
             publishLatency()
-            statusLine = "Needs attention"
             setStatus(message, error: true)
         }
     }
@@ -1584,7 +1590,6 @@ final class AppModel: ObservableObject {
         streamedText = ""
         activityLog = []
         toolItemIDs = [:]
-        statusLine = "Ready"
         dismissStatus()
         latencySnapshot = LatencySnapshot()
     }
@@ -1609,6 +1614,35 @@ final class AppModel: ObservableObject {
         pendingConfirmation = nil
         confirmationController.dismiss()
         continuation.resume(returning: decision)
+    }
+
+    // MARK: - Updates
+
+    @discardableResult
+    func checkForUpdates() async -> UpdateCheckState {
+        guard !updateCheckState.isChecking else { return updateCheckState }
+        updateCheckState = .checking
+        do {
+            let (status, _) = try await updateChecker.checkForUpdates(currentVersion: appVersion)
+            switch status {
+            case .upToDate(let current, let latest):
+                updateCheckState = .upToDate(current: current, latest: latest)
+            case .updateAvailable(let current, let latest, let releaseURL, let downloadURL):
+                updateCheckState = .updateAvailable(current: current, latest: latest, releaseURL: releaseURL, downloadURL: downloadURL)
+            }
+        } catch {
+            updateCheckState = .failed(Self.describe(error))
+        }
+        return updateCheckState
+    }
+
+    func openUpdateReleasePage() {
+        guard case .updateAvailable(_, _, let releaseURL, _) = updateCheckState else { return }
+        openURL(releaseURL)
+    }
+
+    func openURL(_ url: URL) {
+        NSWorkspace.shared.open(url)
     }
 
     // MARK: - Settings window
