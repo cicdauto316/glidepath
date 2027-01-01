@@ -7,77 +7,40 @@ struct PermissionsSettingsView: View {
     var body: some View {
         SettingsPage(
             title: "Permissions",
-            subtitle: "Glidepath asks macOS for each permission only when it's needed, and you can grant access or open the exact System Settings pane here. Permissions are tied to the app's code signature, so an ad-hoc-signed rebuild may need them re-granted."
+            subtitle: "Set up screen access and device control here. macOS asks you to approve each permission separately."
         ) {
-            accessibilityCard
-            screenRecordingCard
-            microphoneCard
-            cameraCard
-
-            SettingsCard(title: "Code Signing & Privacy", systemImage: "lock.shield.fill") {
-                Text("This build is ad-hoc signed rather than notarized with a Developer ID. macOS therefore ties permissions to this exact binary: after you replace Glidepath.app with a new build, previously granted permissions may show as denied until you toggle them on again. API keys live in a private 0600 file under Application Support (not the Keychain, so rebuilds never prompt), and settings.json never contains secrets.")
-                    .font(.system(size: 11.5))
+            SettingsCard(title: "Device setup", systemImage: "desktopcomputer") {
+                Label(model.permissions.screenRecording ? "Screen Recording: granted" : "Screen Recording: not granted",
+                      systemImage: model.permissions.screenRecording ? "checkmark.circle.fill" : "circle")
+                Text("Lets your selected model see the active display.")
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button("Refresh Permissions") {
-                        model.refreshPermissions()
+                Label(model.permissions.accessibility ? "Device control: granted" : "Device control: not granted",
+                      systemImage: model.permissions.accessibility ? "checkmark.circle.fill" : "circle")
+                Text("Lets Glidepath read controls, click, and type. macOS may call this Accessibility or Device Control and Data Access.")
+                    .foregroundStyle(.secondary)
+                if model.permissions.coreGranted {
+                    Label("Ready to see and control your Mac", systemImage: "checkmark.shield")
+                } else if !model.permissions.screenRecording {
+                    HStack {
+                        Button("Request Screen Recording") { model.requestScreenRecording() }
+                            .buttonStyle(.borderedProminent)
+                        Button("Open Screen Recording Settings") { PermissionService.openScreenRecordingSettings() }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Spacer(minLength: 0)
-                    Text("Status refreshes automatically every 2 seconds while this window is open.")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                    Text("If macOS asks, quit and reopen Glidepath after granting access.")
+                        .font(.caption)
+                } else {
+                    HStack {
+                        Button("Request Device Control") { model.requestAccessibility() }
+                            .buttonStyle(.borderedProminent)
+                        Button("Open Privacy Settings") { PermissionService.openAccessibilitySettings() }
+                    }
                 }
             }
+            Text("Optional access · Not needed for typed requests")
+                .font(.headline)
+            microphoneCard
+            cameraCard
         }
-    }
-
-    // MARK: - Cards
-
-    private var accessibilityCard: some View {
-        let granted = model.permissions.accessibility
-        return permissionCard(
-            icon: "accessibility",
-            title: "Accessibility",
-            statusText: granted ? "Granted" : "Not granted",
-            statusColor: granted ? Theme.success : Theme.warning,
-            detail: "Lets Glidepath post synthetic clicks, drags, and keystrokes, read on-screen controls for read_ui, notice when you take over with the physical mouse or keyboard, and detect Esc Esc anywhere. Without it, Glidepath can still see screenshots but can't control your Mac.",
-            primaryTitle: granted ? "Open System Settings" : "Grant Access",
-            primaryAction: {
-                if granted {
-                    PermissionService.openAccessibilitySettings()
-                } else {
-                    model.requestAccessibility()
-                }
-            },
-            secondaryTitle: granted ? nil : "Open System Settings",
-            secondaryAction: { PermissionService.openAccessibilitySettings() },
-            footnote: granted ? nil : "Turn Glidepath on under System Settings → Privacy & Security → Accessibility. The status here updates automatically when you come back."
-        )
-    }
-
-    private var screenRecordingCard: some View {
-        let granted = model.permissions.screenRecording
-        return permissionCard(
-            icon: "rectangle.dashed.badge.record",
-            title: "Screen Recording",
-            statusText: granted ? "Granted" : "Not granted",
-            statusColor: granted ? Theme.success : Theme.warning,
-            detail: "Lets Glidepath capture the active display with ScreenCaptureKit so the model can see what's on screen. Glidepath's own bar, annotations, and approval dialogs are excluded from every capture.",
-            primaryTitle: granted ? "Open System Settings" : "Grant Access",
-            primaryAction: {
-                if granted {
-                    PermissionService.openScreenRecordingSettings()
-                } else {
-                    model.requestScreenRecording()
-                }
-            },
-            secondaryTitle: granted ? nil : "Open System Settings",
-            secondaryAction: { PermissionService.openScreenRecordingSettings() },
-            footnote: "After enabling Screen Recording, macOS usually asks you to quit and reopen Glidepath before captures start working."
-        )
     }
 
     private var microphoneCard: some View {
